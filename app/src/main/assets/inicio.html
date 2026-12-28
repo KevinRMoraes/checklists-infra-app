@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Checklists Unifique</title>
+<style>
+  :root{ --roxo:#212492; --amarelo:#F5EC5A; --azul:#1067CE; --fundo:#ECEEEF; --linha:#D2D7D9; --suave:#4A5560; }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fundo);color:#14181B;}
+  .topo{background:var(--roxo);color:#fff;padding:18px 16px 14px;border-bottom:4px solid var(--amarelo);}
+  .topo h1{margin:0;font-size:21px;letter-spacing:.3px;}
+  .topo .versao{font-size:12px;opacity:.8;margin-top:3px;}
+  .wrap{max-width:560px;margin:0 auto;padding:16px;}
+  .cartao{background:#fff;border:1px solid var(--linha);border-radius:12px;padding:16px;margin-bottom:14px;}
+  .rotulo{font-size:11px;font-weight:700;color:var(--suave);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;}
+  .nome{font-size:16px;font-weight:700;word-break:break-word;}
+  .data{font-size:13px;color:var(--suave);margin-top:3px;}
+  .vazio{font-size:14px;color:var(--suave);line-height:1.45;}
+  .botao{display:block;width:100%;border:none;border-radius:10px;padding:15px;font-size:16px;font-weight:700;margin-top:10px;cursor:pointer;}
+  .botao--abrir{background:var(--azul);color:#fff;}
+  .botao--importar{background:#fff;color:var(--roxo);border:2px solid var(--roxo);}
+  .botao:disabled{opacity:.45;}
+  ol{margin:6px 0 0 18px;padding:0;font-size:14px;line-height:1.55;color:#2b3036;}
+</style>
+</head>
+<body>
+<div class="topo">
+  <h1>Checklists Unifique</h1>
+  <div class="versao" id="versao"></div>
+</div>
+<div class="wrap">
+  <div class="cartao">
+    <div class="rotulo">Checklist carregado</div>
+    <div id="info"></div>
+    <button type="button" class="botao botao--abrir" id="btAbrir">▶ Abrir checklist</button>
+    <button type="button" class="botao botao--importar" id="btImportar">📂 Carregar checklist novo</button>
+  </div>
+  <div class="cartao">
+    <div class="rotulo">Como carregar o checklist que chegou no WhatsApp</div>
+    <ol>
+      <li>No WhatsApp, abra a conversa e toque no arquivo do checklist (.html).</li>
+      <li>Toque em <b>⋮</b> e depois em <b>Compartilhar</b> (ou <b>Abrir com</b>) e escolha <b>Checklists Unifique</b>.</li>
+      <li>Se não aparecer: baixe o arquivo, volte aqui e toque em <b>Carregar checklist novo</b>. Ele fica na pasta <b>Downloads</b> ou <b>WhatsApp Documents</b>.</li>
+    </ol>
+  </div>
+</div>
+<script>
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+  function atualizar(){
+    let info = {};
+    try { info = JSON.parse(AndroidApp.infoChecklist()); } catch (e) {}
+    try { document.getElementById("versao").textContent = "versão " + AndroidApp.versao(); } catch (e) {}
+    const el = document.getElementById("info");
+    if (info.tem) {
+      el.innerHTML = `<div class="nome">${esc(info.nome)}</div><div class="data">carregado em ${esc(info.importadoEm)}</div>`;
+    } else {
+      el.innerHTML = `<div class="vazio">Nenhum checklist carregado ainda. Carregue o arquivo que o Kevin mandou no WhatsApp.</div>`;
+    }
+    document.getElementById("btAbrir").disabled = !info.tem;
+  }
+  document.getElementById("btAbrir").addEventListener("click", () => AndroidApp.abrirChecklist());
+  document.getElementById("btImportar").addEventListener("click", () => AndroidApp.importar());
+  window.atualizarInicio = atualizar;     // chamado pelo app depois de carregar um arquivo novo
+  atualizar();
+</script>
+</body>
+</html>

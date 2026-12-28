@@ -1,0 +1,32 @@
+# Rode UMA VEZ só (aba Actions -> "1. Gerar chave de assinatura" -> Run workflow).
+# Antes, crie o segredo KEYSTORE_PASSWORD (Settings -> Secrets and variables -> Actions) com uma senha sua.
+# O resultado (artefato "chave-assinatura") traz:
+#   - KEYSTORE_BASE64.txt -> copie o conteúdo para o segredo KEYSTORE_BASE64
+#   - chave.jks           -> guarde uma cópia em lugar seguro (sem ela não dá para atualizar o app por cima)
+name: "1. Gerar chave de assinatura"
+on:
+  workflow_dispatch:
+
+jobs:
+  chave:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Gerar chave
+        env:
+          SENHA: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$SENHA" ]; then echo "::error::Crie antes o segredo KEYSTORE_PASSWORD"; exit 1; fi
+          keytool -genkeypair -v -keystore chave.jks -alias unifique -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$SENHA" -keypass "$SENHA" -dname "CN=Checklists Unifique, O=Unifique, C=BR"
+          base64 -w0 chave.jks > KEYSTORE_BASE64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chave-assinatura
+          path: |
+            chave.jks
+            KEYSTORE_BASE64.txt
+          retention-days: 1
