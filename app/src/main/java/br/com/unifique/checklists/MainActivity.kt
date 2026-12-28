@@ -21,12 +21,16 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -101,7 +105,23 @@ class MainActivity : ComponentActivity() {
         uriFoto = savedInstanceState?.getString(ESTADO_URI_FOTO)?.let(Uri::parse)
 
         web = WebView(this)
-        setContentView(web)
+        // Android 15+ desenha o app por baixo da barra de status e da barra de navegação (gestos/botões): o botão
+        // "Gerar relatório" ficava embaixo dos botões do celular (S26). A moldura recebe o espaço das barras como
+        // margem interna, e a página fica só na área livre (o teclado também empurra a página para cima).
+        val moldura = FrameLayout(this).apply { setBackgroundColor(0xFF212492.toInt()) }   // roxo Unifique atrás das barras
+        moldura.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        setContentView(moldura)
+        ViewCompat.setOnApplyWindowInsetsListener(moldura) { v, insets ->
+            val b = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        WindowCompat.getInsetsController(window, moldura).apply {
+            isAppearanceLightStatusBars = false        // ícones claros sobre o roxo
+            isAppearanceLightNavigationBars = false
+        }
 
         with(web.settings) {
             javaScriptEnabled = true
