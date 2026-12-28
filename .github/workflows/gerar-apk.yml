@@ -6,6 +6,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write        # publicar a versão em Releases (o app confere lá se há atualização)
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -62,3 +65,11 @@ jobs:
           name: checklists-unifique-apk
           path: saida/*.apk
           retention-days: 30
+
+      - name: Publicar versão (o app avisa e atualiza sozinho)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTAS="$(git log -1 --pretty=%s)"
+          gh release create "v1.0.${{ github.run_number }}" saida/*.apk \
+            --title "Versão 1.0.${{ github.run_number }}" --notes "$NOTAS" --latest

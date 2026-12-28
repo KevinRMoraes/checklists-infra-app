@@ -21,6 +21,9 @@
   .botao--abrir{background:var(--azul);color:#fff;}
   .botao--importar{background:#fff;color:var(--roxo);border:2px solid var(--roxo);}
   .botao:disabled{opacity:.45;}
+  .faixa-atualizacao{display:none;background:#F5EC5A;color:#14181B;border-radius:12px;padding:14px 16px;margin-bottom:14px;font-weight:700;font-size:15px;}
+  .faixa-atualizacao button{display:block;width:100%;margin-top:10px;border:none;border-radius:10px;padding:13px;background:#212492;color:#fff;font-size:15px;font-weight:700;}
+  .verificar{display:block;margin:4px auto 0;background:none;border:none;color:#4A5560;text-decoration:underline;font-size:13px;padding:8px;}
   ol{margin:6px 0 0 18px;padding:0;font-size:14px;line-height:1.55;color:#2b3036;}
 </style>
 </head>
@@ -30,6 +33,10 @@
   <div class="versao" id="versao"></div>
 </div>
 <div class="wrap">
+  <div class="faixa-atualizacao" id="faixaAtualizacao">
+    ⬆ Nova versão do app disponível: <span id="versaoNova"></span>
+    <button type="button" id="btAtualizar">Atualizar agora</button>
+  </div>
   <div class="cartao">
     <div class="rotulo">Checklist carregado</div>
     <div id="info"></div>
@@ -44,6 +51,7 @@
       <li>Se não aparecer: baixe o arquivo, volte aqui e toque em <b>Carregar checklist novo</b>. Ele fica na pasta <b>Downloads</b> ou <b>WhatsApp Documents</b>.</li>
     </ol>
   </div>
+  <button type="button" class="verificar" id="btVerificar">Procurar atualização do app</button>
 </div>
 <script>
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -61,7 +69,13 @@
   }
   document.getElementById("btAbrir").addEventListener("click", () => AndroidApp.abrirChecklist());
   document.getElementById("btImportar").addEventListener("click", () => AndroidApp.importar());
-  window.atualizarInicio = atualizar;     // chamado pelo app depois de carregar um arquivo novo
+  window.atualizarInicio = atualizar;
+  window.mostrarAtualizacao = function (versao) {      // chamado pelo app quando confere o GitHub
+    document.getElementById("faixaAtualizacao").style.display = versao ? "block" : "none";
+    document.getElementById("versaoNova").textContent = versao || "";
+  };
+  document.getElementById("btAtualizar").addEventListener("click", () => AndroidApp.atualizar());
+  document.getElementById("btVerificar").addEventListener("click", () => AndroidApp.atualizar());     // chamado pelo app depois de carregar um arquivo novo
   atualizar();
 </script>
 </body>

@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -36,6 +37,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,6 +63,8 @@ class MainActivity : ComponentActivity() {
         private const val URL_CHECKLIST = "https://$HOST/dados/checklist.html"
         private const val PREFS = "checklist"
         private const val ESTADO_URI_FOTO = "uri_foto"
+        // Atualização automática (etapa 1): última versão publicada no GitHub (Releases do repositório do app)
+        private const val URL_ULTIMA_VERSAO = "https://api.github.com/repos/KevinRMoraes/checklists-infra-app/releases/latest"
         private const val URL_JSPDF_CDN = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"
     }
 
@@ -67,6 +72,11 @@ class MainActivity : ComponentActivity() {
     private var callbackArquivo: ValueCallback<Array<Uri>>? = null
     private var uriFoto: Uri? = null
     private var geoPendente: Pair<String, GeolocationPermissions.Callback>? = null
+
+    private var atualizacao: Atualizacao? = null           // versão nova encontrada no GitHub (ou null)
+    private var baixandoAtualizacao = false
+
+    data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
 
     private val pastaDados by lazy { File(filesDir, "publico").apply { mkdirs() } }
 
@@ -213,6 +223,7 @@ class MainActivity : ComponentActivity() {
             }
         })
 
+        if (savedInstanceState == null) verificarAtualizacao(perguntar = true)
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(URL_INICIO)
         tratarIntent(intent)
@@ -243,6 +254,97 @@ class MainActivity : ComponentActivity() {
             intent?.action = null          // não importar de novo ao girar a tela
             importarChecklist(uri)
         }
+    }
+
+    // ---------- atualização automática ----------
+    private fun codigoVersaoAtual(): Long = try {
+        packageManager.getPackageInfo(packageName, 0).longVersionCode
+    } catch (e: Exception) { 0L }
+
+    /** Consulta o GitHub em segundo plano. Sem internet ou sem versão nova: não faz nada. */
+    private fun verificarAtualizacao(perguntar: Boolean, avisarSeNada: Boolean = false) {
+        Thread {
+            val nova = try {
+                val con = (URL(URL_ULTIMA_VERSAO).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                val json = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
+                con.disconnect()
+                val tag = json.optString("tag_name")                      // "v1.0.12" -> código 12
+                val codigo = tag.substringAfterLast('.').toLongOrNull() ?: 0L
+                val assets = json.optJSONArray("assets")
+                var url = ""
+                for (i in 0 until (assets?.length() ?: 0)) {
+                    val a = assets!!.getJSONObject(i)
+                    if (a.optString("name").endsWith(".apk")) { url = a.optString("browser_download_url"); break }
+                }
+                if (codigo > codigoVersaoAtual() && url.isNotBlank())
+                    Atualizacao(codigo, tag.removePrefix("v"), url, json.optString("body").take(400))
+                else null
+            } catch (e: Exception) { null }
+            runOnUiThread {
+                atualizacao = nova
+                web.evaluateJavascript("window.mostrarAtualizacao && mostrarAtualizacao(${if (nova != null) JSONObject.quote(nova.nome) else "null"})", null)
+                if (nova != null && perguntar) perguntarAtualizacao(nova)
+                else if (nova == null && avisarSeNada) aviso("Você já está na versão mais nova ✔")
+            }
+        }.start()
+    }
+
+    private fun perguntarAtualizacao(nova: Atualizacao) {
+        if (isFinishing) return
+        AlertDialog.Builder(this)
+            .setTitle("Nova versão disponível")
+            .setMessage("Versão ${nova.nome} do app (você está na ${Ponte().versao()}).\n\n" +
+                (if (nova.notas.isNotBlank()) "O que mudou: ${nova.notas}\n\n" else "") +
+                "O rascunho e o checklist carregado continuam depois de atualizar.")
+            .setPositiveButton("Atualizar agora") { _, _ -> baixarEInstalar(nova) }
+            .setNegativeButton("Depois", null)
+            .show()
+    }
+
+    private fun baixarEInstalar(nova: Atualizacao) {
+        // Na 1ª vez o Android pede para permitir que este app instale atualizações
+        if (!packageManager.canRequestPackageInstalls()) {
+            AlertDialog.Builder(this)
+                .setTitle("Permitir atualização")
+                .setMessage("Na próxima tela, ligue \"Permitir desta fonte\" para o Checklists Unifique e volte aqui. Depois toque em Atualizar de novo.")
+                .setPositiveButton("Abrir configuração") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+            return
+        }
+        if (baixandoAtualizacao) return
+        baixandoAtualizacao = true
+        aviso("Baixando a versão ${nova.nome}…")
+        Thread {
+            val resultado = try {
+                val pasta = File(cacheDir, "atualizacao").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                val destino = File(pasta, "checklists-unifique-${nova.nome}.apk")
+                val con = (URL(nova.urlApk).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
+                }
+                con.inputStream.use { entrada -> destino.outputStream().use { entrada.copyTo(it) } }
+                con.disconnect()
+                if (destino.length() < 100_000) throw IllegalStateException("arquivo incompleto")
+                destino
+            } catch (e: Exception) { e }
+            runOnUiThread {
+                baixandoAtualizacao = false
+                if (resultado is File) {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.arquivos", resultado)
+                    startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } else {
+                    aviso("Não consegui baixar a atualização (${(resultado as Exception).message}). Tente de novo com internet boa.")
+                }
+            }
+        }.start()
     }
 
     // ---------- câmera e seletor de arquivo ----------
@@ -350,6 +452,13 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun importar() = runOnUiThread {
             escolherChecklist.launch(arrayOf("text/html", "application/octet-stream", "*/*"))
+        }
+
+        /** Botão da tela inicial: atualizar (se já achou versão nova) ou procurar de novo. */
+        @JavascriptInterface
+        fun atualizar() = runOnUiThread {
+            val nova = atualizacao
+            if (nova != null) perguntarAtualizacao(nova) else verificarAtualizacao(perguntar = true, avisarSeNada = true)
         }
 
         @JavascriptInterface
