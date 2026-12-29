@@ -215,8 +215,8 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         if (g == null || c == null) "sem_envio" else if (g.atualizar(caixa(c))) "ok" else "sem_painel"
     } catch (e: IOException) { "sem_internet" } catch (e: Exception) { "erro" }
 
-    fun decidir(id: String, aprovar: Boolean, motivo: String, mesmo: Boolean) =
-        (gestor() ?: throw IllegalStateException("sem login de gestor")).decidir(id, aprovar, motivo, mesmo)
+    fun decidir(id: String, aprovar: Boolean, motivo: String, mesmo: Boolean, descartar: Boolean = false) =
+        (gestor() ?: throw IllegalStateException("sem login de gestor")).decidir(id, aprovar, motivo, mesmo, descartar)
 
     fun reenviarDecisao(id: String) { gestor()?.reenviar(id) }
     fun temDecisaoNaFila(): Boolean = gestor()?.temNaFila() ?: false

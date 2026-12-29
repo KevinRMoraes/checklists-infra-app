@@ -708,6 +708,14 @@ class MainActivity : ComponentActivity() {
             ""
         } catch (e: Exception) { "Não consegui guardar a decisão: ${e.message}" }
 
+        /** Teste ou engano: o PC apaga o relatório e o rascunho sai do celular do técnico. */
+        @JavascriptInterface
+        fun gestorDescartar(id: String): String = try {
+            acesso.decidir(id, aprovar = false, motivo = "", mesmo = false, descartar = true)
+            EnvioWorker.agendar(applicationContext, agora = true)
+            ""
+        } catch (e: Exception) { "Não consegui guardar a decisão: ${e.message}" }
+
         @JavascriptInterface
         fun gestorReenviar(id: String) {
             acesso.reenviarDecisao(id)

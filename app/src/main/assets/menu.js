@@ -14,7 +14,7 @@
 
 /* Rascunho de relatório já gerado (29/12/2026, decisão do Kevin): as fotos só saem do celular quando ele aprova.
      enviado   -> o rascunho vai para o "arquivo" e o checklist fica livre para o próximo (pode haver vários do mesmo tipo esperando)
-     aprovado  -> apagado de vez
+     aprovado ou descartado -> apagado de vez
      recusado ou com defeito -> volta para "em andamento", com as fotos, para o técnico corrigir e gerar de novo
    Se o técnico mexeu no checklist depois de gerar o PDF, `exportado` some e o rascunho não é tocado: tem coisa nova que não foi enviada.
    Usa CHAVE_RASCUNHO, lerRascunho, temRespostasNaoExportadas, apagarRascunho, fecharVisor e renderizar, da casca (checklists_casca.py
@@ -47,6 +47,7 @@
   function arquivo(modo, fn) { return banco("chk_arquivo_v1", "rascunhos", "marca", modo, fn); }
   function faixa(pre) { return IDBKeyRange.bound(pre, pre + "\uffff"); }
 
+  function acabou(x) { return x === "aprovado" || x === "descartado"; }
   function situacoes() {
     var s = {};
     JSON.parse(AndroidApp.relatorios()).forEach(function (r) { if (r.rascunho) s[r.rascunho] = r.situacao; });
@@ -75,7 +76,7 @@
   window.apagarRascunho = function (doc) {
     var s = lerRascunho(doc), sit = null;
     try { sit = s && s.exportado && s.relatorio ? situacoes()[s.relatorio] : null; } catch (e) { /* sem a lista: apaga como antes */ }
-    if (!sit || sit === "aprovado") { if (s) soltarVideos(s.videoSessao); return apagarDaCasca(doc); }
+    if (!sit || acabou(sit)) { if (s) soltarVideos(s.videoSessao); return apagarDaCasca(doc); }
     arquivar(doc, s).catch(function () {});
     sessionStorage.removeItem(CHAVE_RASCUNHO[doc]);                  // o checklist novo abre já, em branco e com outra sessão
     sessionStorage.removeItem(CHAVE_RASCUNHO[doc] + "__sid");
@@ -106,11 +107,11 @@
       if (!x || x === "fila") continue;
       if (aberto(doc)) {                                              // fecha primeiro, senão ele grava de novo ao sair
         fecharVisor();
-        AndroidApp.aviso(x === "recusado" || x === "corrompido" ? "Relatório devolvido: veja o motivo em Conta." : "Relatório enviado ✔");
+        AndroidApp.aviso(x === "recusado" || x === "corrompido" ? "Relatório devolvido: veja o motivo em Conta." : x === "descartado" ? "Relatório descartado pelo Kevin." : "Relatório enviado ✔");
         setTimeout(limpar, 1000);
         continue;
       }
-      if (x === "aprovado") { soltarVideos(s.videoSessao); apagarDaCasca(doc); }
+      if (acabou(x)) { soltarVideos(s.videoSessao); apagarDaCasca(doc); }
       else if (x === "recusado" || x === "corrompido") reabrir(doc, s);
       else await arquivar(doc, s);
       mudou = true;
@@ -118,9 +119,9 @@
     var marcas = await arquivo("readonly", function (l) { return l.getAllKeys(); });
     for (var marca of marcas) {
       var y = sit[marca];
-      if (y && !/^(aprovado|recusado|corrompido)$/.test(y)) continue;                // ainda sem resposta
+      if (y && !/^(aprovado|descartado|recusado|corrompido)$/.test(y)) continue;                // ainda sem resposta
       var r = await arquivo("readonly", (function (m) { return function (l) { return l.get(m); }; })(marca)), sai = false;
-      if (y === "aprovado" || !y && Date.now() - r.t > DIAS * 864e5) { soltarVideos(r.videos); sai = true; }
+      if (acabou(y) || !y && Date.now() - r.t > DIAS * 864e5) { soltarVideos(r.videos); sai = true; }
       else if (y) sai = !CHAVE_RASCUNHO[r.doc] || (lerRascunho(r.doc) || {}).devolvido === marca || !ocupado(r.doc) && await devolver(r);
       if (!sai) continue;
       await arquivo("readwrite", (function (m) { return function (l) { l.delete(m); }; })(marca));

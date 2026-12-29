@@ -99,11 +99,11 @@ class Gestor(private val pasta: File, private val login: String, private val emi
     private fun gravarDecisoes(lista: List<JSONObject>) =
         gravar(arquivoDecisoes, JSONObject().also { j -> lista.forEach { j.put(it.getString("id"), it) } }.toString())
 
-    fun decidir(id: String, aprovar: Boolean, motivo: String, mesmo: Boolean) = synchronized(TRAVA) {
+    fun decidir(id: String, aprovar: Boolean, motivo: String, mesmo: Boolean, descartar: Boolean = false) = synchronized(TRAVA) {
         require(id.matches(ID)) { "relatório desconhecido" }
-        require(aprovar || motivo.isNotBlank()) { "escreva o motivo" }
+        require(aprovar || descartar || motivo.isNotBlank()) { "escreva o motivo" }
         val n = ByteArray(8).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-        val nova = JSONObject().put("id", id).put("aprovar", aprovar).put("motivo", motivo.trim().take(500)).put("mesmo", mesmo)
+        val nova = JSONObject().put("id", id).put("aprovar", aprovar).put("motivo", motivo.trim().take(500)).put("mesmo", mesmo).put("descartar", descartar)
             .put("n", n).put("estado", "fila").put("erro", "").put("enviado_em", 0)
         gravarDecisoes(decisoes().filter { it.getString("id") != id } + nova)
     }
@@ -124,7 +124,7 @@ class Gestor(private val pasta: File, private val login: String, private val emi
             for (d in fila) {
                 val nome = "${d.getString("id")}.decisao"
                 val corpo = JSONObject().put("aprovar", d.getBoolean("aprovar")).put("motivo", d.getString("motivo"))
-                    .put("mesmo", d.getBoolean("mesmo")).put("n", d.getString("n"))
+                    .put("mesmo", d.getBoolean("mesmo")).put("n", d.getString("n")).put("descartar", d.optBoolean("descartar"))
                 caixa.subir(nome, Cofre.lacrar(chave, corpo.toString().toByteArray(Charsets.UTF_8), contexto(nome)))
                 anotar(d) { it.put("estado", "enviado").put("erro", "").put("enviado_em", System.currentTimeMillis()) }
             }
