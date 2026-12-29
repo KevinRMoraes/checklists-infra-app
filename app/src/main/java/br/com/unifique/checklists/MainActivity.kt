@@ -60,8 +60,7 @@ class MainActivity : ComponentActivity() {
         private const val URL_MEU = "https://$HOST/dados/meu-checklist.html"   // montado na hora, nunca gravado aberto
         private const val INTERVALO_SINCRONIA_MS = 10 * 60_000L
         private const val ESTADO_URI_FOTO = "uri_foto"
-        // Atualização automática (etapa 1): última versão publicada no GitHub (Releases do repositório do app)
-        private const val URL_ULTIMA_VERSAO = "https://api.github.com/repos/KevinRMoraes/checklists-infra-app/releases/latest"
+        private const val INTERVALO_VERSAO_MS = 10 * 60_000L
         private const val URL_JSPDF_CDN = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"
     }
 
@@ -72,6 +71,10 @@ class MainActivity : ComponentActivity() {
 
     private var atualizacao: Atualizacao? = null           // versão nova encontrada no GitHub (ou null)
     private var baixandoAtualizacao = false
+    private val conferindoVersao = AtomicBoolean(false)
+    private var ultimaConferencia = 0L
+    private var ultimaPerguntada = 0L                      // versão que o técnico já viu e deixou para depois
+    @Volatile private var estadoVersao = "{\"situacao\":\"conferindo\",\"nova\":\"\"}"
 
     private val acesso by lazy { Acesso(applicationContext) }      // login por técnico (fase 2)
     private val conferindoSenha = AtomicBoolean(false)
@@ -220,7 +223,7 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        if (savedInstanceState == null) verificarAtualizacao(perguntar = true)
+        if (savedInstanceState == null) conferirAtualizacao(Motivo.ABERTURA)       // antes de carregar qualquer tela
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(URL_INICIO)
         File(filesDir, "publico").deleteRecursively()      // .html que vinha pelo WhatsApp (até a 1.0.9)
@@ -234,6 +237,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // o Android costuma manter o app aberto por dias: só conferir "ao abrir" deixava passar versão nova
+        if (System.currentTimeMillis() - ultimaConferencia > INTERVALO_VERSAO_MS) conferirAtualizacao(Motivo.VOLTA)
         // app que ficou dias aberto em segundo plano também recebe POP novo
         if (System.currentTimeMillis() - ultimaSincronia > INTERVALO_SINCRONIA_MS && web.url == URL_MEU) sincronizar()
     }
@@ -243,39 +248,58 @@ class MainActivity : ComponentActivity() {
         packageManager.getPackageInfo(packageName, 0).longVersionCode
     } catch (e: Exception) { 0L }
 
-    /** Consulta o GitHub em segundo plano. Sem internet ou sem versão nova: não faz nada. */
-    private fun verificarAtualizacao(perguntar: Boolean, avisarSeNada: Boolean = false) {
+    private enum class Motivo { ABERTURA, VOLTA, BOTAO }
+
+    /**
+     * Confere se há versão nova. É a primeira coisa ao abrir o app, e de novo quando ele volta do segundo plano.
+     * Versão nova: pergunta se quer atualizar. Em dia: diz "App atualizado". Sem internet: a tela da Conta mostra.
+     */
+    private fun conferirAtualizacao(motivo: Motivo) {
+        if (!conferindoVersao.compareAndSet(false, true)) {
+            if (motivo == Motivo.BOTAO) aviso("Conferindo…")
+            return
+        }
+        ultimaConferencia = System.currentTimeMillis()
+        mostrarEstadoVersao("conferindo")
         Thread {
-            val nova = try {
-                val con = (URL(URL_ULTIMA_VERSAO).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000; readTimeout = 8000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                }
-                val json = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
-                con.disconnect()
-                val tag = json.optString("tag_name")                      // "v1.0.12" -> código 12
-                val codigo = tag.substringAfterLast('.').toLongOrNull() ?: 0L
-                val assets = json.optJSONArray("assets")
-                var url = ""
-                for (i in 0 until (assets?.length() ?: 0)) {
-                    val a = assets!!.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk")) { url = a.optString("browser_download_url"); break }
-                }
-                if (codigo > codigoVersaoAtual() && url.isNotBlank())
-                    Atualizacao(codigo, tag.removePrefix("v"), url, json.optString("body").take(400))
-                else null
-            } catch (e: Exception) { null }
+            val ultima = try { Versoes.ultima() } catch (e: Exception) { null }
+            val nova = ultima?.takeIf { it.codigo > codigoVersaoAtual() }
+                ?.let { Atualizacao(it.codigo, it.nome, it.urlApk, Versoes.notas(it.nome)) }
+            conferindoVersao.set(false)
             runOnUiThread {
+                if (ultima == null) {
+                    ultimaConferencia = 0L                       // tenta de novo na próxima vez que o app voltar à tela
+                    mostrarEstadoVersao(if (atualizacao != null) "nova" else "falhou")
+                    if (motivo == Motivo.BOTAO) aviso("Não consegui conferir. Verifique a internet e tente de novo.")
+                    return@runOnUiThread
+                }
                 atualizacao = nova
-                web.evaluateJavascript("window.mostrarAtualizacao && mostrarAtualizacao(${if (nova != null) JSONObject.quote(nova.nome) else "null"})", null)
-                if (nova != null && perguntar) perguntarAtualizacao(nova)
-                else if (nova == null && avisarSeNada) aviso("Você já está na versão mais nova ✔")
+                mostrarEstadoVersao(if (nova != null) "nova" else "atualizado")
+                when {
+                    nova == null -> if (motivo != Motivo.VOLTA) aviso("App atualizado ✔")
+                    motivo != Motivo.VOLTA -> perguntarAtualizacao(nova)
+                    nova.codigo != ultimaPerguntada -> seNaoEstiverPreenchendo { perguntarAtualizacao(nova) }
+                }
             }
         }.start()
     }
 
+    /** A tela inicial também lê este estado ao carregar (Ponte.estadoVersao): a resposta pode chegar antes dela. */
+    private fun mostrarEstadoVersao(situacao: String) {
+        estadoVersao = JSONObject().put("situacao", situacao).put("nova", atualizacao?.nome ?: "").toString()
+        web.evaluateJavascript("window.mostrarAtualizacao && mostrarAtualizacao($estadoVersao)", null)
+    }
+
+    /** No meio de um checklist, não interrompe: pergunta na próxima vez. */
+    private fun seNaoEstiverPreenchendo(acao: () -> Unit) {
+        web.evaluateJavascript("document.getElementById('visorOverlay')?.classList.contains('ativo') ? 1 : 0") { r ->
+            if (r != "1") acao()
+        }
+    }
+
     private fun perguntarAtualizacao(nova: Atualizacao) {
         if (isFinishing) return
+        ultimaPerguntada = nova.codigo
         AlertDialog.Builder(this)
             .setTitle("Nova versão disponível")
             .setMessage("Versão ${nova.nome} do app (você está na ${Ponte().versao()}).\n\n" +
@@ -490,8 +514,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun atualizar() = runOnUiThread {
             val nova = atualizacao
-            if (nova != null) perguntarAtualizacao(nova) else verificarAtualizacao(perguntar = true, avisarSeNada = true)
+            if (nova != null) perguntarAtualizacao(nova) else conferirAtualizacao(Motivo.BOTAO)
         }
+
+        /** {"situacao": "conferindo"|"atualizado"|"nova"|"falhou", "nova": "1.0.13"} */
+        @JavascriptInterface
+        fun estadoVersao(): String = this@MainActivity.estadoVersao
 
         @JavascriptInterface
         fun voltarInicio() = runOnUiThread { web.loadUrl(URL_CONTA) }

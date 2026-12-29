@@ -22,9 +22,8 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 
 ## Mandar para os técnicos
 
-1. Suba o APK num link (Drive ou OneDrive) e encurte.
-2. Mensagem no grupo:
-   > 📲 Nova versão do app Checklists Unifique: *link*. Baixe e instale **por cima** (não precisa desinstalar).
+1. No Gestão Infra, em **Cadastro de Técnicos › Acesso ao app**, gere o acesso e toque em **Copiar mensagem para o técnico**: ela leva o link do APK mais recente, o login e a senha.
+2. Depois de instalado, o app confere a versão sozinho ao abrir e avisa quando há uma nova.
 3. **Primeira instalação:** o Android pede para "permitir instalar apps desta fonte" (WhatsApp ou Arquivos) e pode mostrar um aviso do Play Protect ("app desconhecido"). Toque em **Instalar assim mesmo**. É normal para app fora da loja.
 
 ## Como o técnico usa

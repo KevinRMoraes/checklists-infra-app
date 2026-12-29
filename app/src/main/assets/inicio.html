@@ -93,15 +93,21 @@
     <button type="button" class="verificar" id="btSync">Atualizar dados</button>
   </div>
   </div>
-  <button type="button" class="verificar" id="btVerificar">Procurar atualização do app</button>
+  <button type="button" class="verificar" id="btVerificar">Conferir atualização de novo</button>
 </div>
 <script>
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-  try { document.getElementById("versao").textContent = "versão " + AndroidApp.versao() + " · atualização automática ativa"; } catch (e) {}
-  window.mostrarAtualizacao = function (versao) {      // chamado pelo app quando confere o GitHub
-    document.getElementById("faixaAtualizacao").style.display = versao ? "block" : "none";
-    document.getElementById("versaoNova").textContent = versao || "";
+  window.mostrarAtualizacao = function (e) {      // chamado pelo app quando confere o GitHub, e aqui ao carregar a tela
+    const texto = { conferindo: "conferindo atualização…", atualizado: "App atualizado ✔", nova: "há versão nova",
+                    falhou: "sem internet para conferir atualização" }[e.situacao] || "";
+    let versao = "?";
+    try { versao = AndroidApp.versao(); } catch (x) {}
+    document.getElementById("versao").textContent = "versão " + versao + (texto ? " · " + texto : "");
+    document.getElementById("faixaAtualizacao").style.display = e.situacao === "nova" ? "block" : "none";
+    document.getElementById("versaoNova").textContent = e.nova || "";
+    document.getElementById("btVerificar").hidden = e.situacao === "nova" || e.situacao === "conferindo";
   };
+  try { mostrarAtualizacao(JSON.parse(AndroidApp.estadoVersao())); } catch (e) { mostrarAtualizacao({}); }
   document.getElementById("btAtualizar").addEventListener("click", () => AndroidApp.atualizar());
   document.getElementById("btVerificar").addEventListener("click", () => AndroidApp.atualizar());
 
