@@ -30,7 +30,7 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 
 1. Entra com o login e a senha padrão, e cria a senha dele.
 2. O app abre nos checklists. Ele faz a vistoria normalmente, com ou sem internet.
-3. Ao gerar o relatório, o PDF fica em **Downloads › Checklists Unifique** e o app oferece **Enviar**.
+3. Ao gerar o relatório, o PDF fica em **Downloads › Checklists Unifique** até ser enviado e o app oferece **Enviar**.
 
 ## O que muda em relação ao navegador
 
@@ -67,6 +67,7 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 
 ## Envio dos relatórios
 
+- **Nada fica no celular depois do envio:** o app apaga o PDF de Downloads, o rascunho com as fotos, as fotos originais da câmera e os vídeos (cada vídeo, quando o envio dele termina). Fica só a linha em Enviados recentemente.
 - Ao gerar o PDF, o app guarda uma cópia em Downloads e põe o relatório numa fila, criptografado de modo que só o Gestão Infra abre.
 - A fila sai sozinha no **Wi-Fi**, mesmo com o app fechado, ou na hora com **Enviar agora**. Se a conexão cair, continua de onde parou.
 - **Vídeos**: até 1 minuto cada e 5 por relatório, gravados pela câmera do celular (sem permissão extra). Saem depois do relatório, **só no Wi-Fi**; não entram no PDF.

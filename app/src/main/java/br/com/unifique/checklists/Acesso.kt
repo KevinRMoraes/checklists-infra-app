@@ -154,7 +154,8 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
     }
 
     // ---------- envio de relatórios (item 4) ----------
-    private val fila by lazy { Envio(File(ctx.filesDir, "fila").apply { mkdirs() }) }
+    private val fila by lazy { Envio(File(ctx.filesDir, "fila").apply { mkdirs() }) { Limpeza.apagarCopia(ctx, it) } }
+    fun limparEnviados() = fila.limparEnviados()
 
     private fun credencial(): Envio.Credencial? {
         val d = JSONObject(dados() ?: return null)
@@ -166,12 +167,13 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
     /** O Gestão Infra já publicou para onde enviar? */
     fun podeEnviar(): Boolean = try { credencial() != null } catch (e: Exception) { false }
 
-    /** Cifra e põe na fila. `copia`: onde está o PDF em Downloads, para o plano B. `pedidos`: vídeos do relatório. Devolve quantos vídeos vão. */
-    fun enfileirar(pdf: ByteArray, nome: String, copia: String, pedidos: JSONArray = JSONArray()): Int {
+    /** Cifra e põe na fila. `copia`: onde está o PDF em Downloads, para o plano B. `pedidos`: vídeos do relatório.
+     *  `rascunho`: marca que o menu.js usa para apagar o rascunho certo depois do envio. Devolve quantos vídeos vão. */
+    fun enfileirar(pdf: ByteArray, nome: String, copia: String, pedidos: JSONArray = JSONArray(), rascunho: String = ""): Int {
         val login = sessaoAberta()?.first?.login ?: throw IllegalStateException("sem login")
         val publica = (credencial() ?: throw IllegalStateException("envio não configurado")).chavePublica
         val aceitos = videos.porNaFila(login, pedidos)
-        fila.enfileirar(pdf, nome, copia, login, publica, aceitos)
+        fila.enfileirar(pdf, nome, copia, login, publica, aceitos, rascunho)
         return aceitos.length()
     }
 

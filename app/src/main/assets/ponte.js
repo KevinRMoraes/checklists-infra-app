@@ -56,12 +56,23 @@
   function ehDownload(el) {
     return el && el.tagName === "A" && el.hasAttribute("download") && /^(blob:|data:)/.test(el.href || "");
   }
+  // Marca o rascunho de onde saiu este PDF: depois do envio, o menu.js apaga esse rascunho (fotos inclusive).
+  // `state`, `STORAGE_KEY` e `saveDraft` são do checklist (checklists_templates.py do gestao-infra).
+  function marcarRascunho() {
+    try {
+      if (typeof STORAGE_KEY === "undefined" || !state.exportado) return "";
+      state.relatorio = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      saveDraft(true);
+      return state.relatorio;
+    } catch (e) { return ""; }
+  }
   function baixar(el) {
-    var nome = el.getAttribute("download") || "arquivo";
+    var nome = el.getAttribute("download") || "arquivo", marca = /\.pdf$/i.test(nome) ? marcarRascunho() : "";
     urlParaBlob(el.href).then(function (blob) {
       return blobParaBase64(blob).then(function (b64) {
         var a = app();
         if (!a) throw new Error("ponte do app indisponível");
+        if (a.rascunhoDoRelatorio) a.rascunhoDoRelatorio(marca);
         a.salvarArquivo(nome, blob.type || "application/octet-stream", b64);
       });
     }).catch(function (e) { avisar("Não consegui salvar o arquivo: " + e.message); });

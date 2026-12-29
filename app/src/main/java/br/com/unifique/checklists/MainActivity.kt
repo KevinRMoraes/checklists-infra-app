@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private val conferindoSenha = AtomicBoolean(false)
     private val sincronizando = AtomicBoolean(false)
     private var ultimaSincronia = 0L
+    @Volatile private var rascunhoDoPdf = ""
     @Volatile private var videosDoRelatorio = "[]"         // vídeos do PDF que está para ser salvo
 
     data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
@@ -235,7 +236,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) conferirAtualizacao(Motivo.ABERTURA)       // antes de carregar qualquer tela
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(URL_INICIO)
-        Thread { try { acesso.videos.limpar() } catch (e: Exception) { } }.start()
+        Thread { try { acesso.videos.limpar(); acesso.limparEnviados(); Limpeza.passagem(applicationContext) } catch (e: Exception) { } }.start()
         prepararVideos()                                   // o que ficou pela metade quando o app foi fechado
         File(filesDir, "publico").deleteRecursively()      // .html que vinha pelo WhatsApp (até a 1.0.9)
     }
@@ -244,6 +245,11 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         uriFoto?.let { outState.putString(ESTADO_URI_FOTO, it.toString()) }
         web.saveState(outState)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Limpeza.passagem(applicationContext)
     }
 
     override fun onResume() {
@@ -408,7 +414,8 @@ class MainActivity : ComponentActivity() {
         val nVideos: Int
         try {
             val copia = salvarEmDownloads(nome, "application/pdf", pdf)?.toString() ?: ""
-            nVideos = acesso.enfileirar(pdf, nome, copia, JSONArray(videosDoRelatorio))
+            nVideos = acesso.enfileirar(pdf, nome, copia, JSONArray(videosDoRelatorio), rascunhoDoPdf)
+            rascunhoDoPdf = ""
             videosDoRelatorio = "[]"
         } catch (e: Throwable) {                 // inclui falta de memória com PDF muito grande
             return false
@@ -422,7 +429,7 @@ class MainActivity : ComponentActivity() {
                 .setMessage("\"$nome\" está na fila e vai sozinho quando o celular estiver no Wi-Fi.\n\n" +
                     "Quer enviar agora, usando os dados móveis se precisar?\n\n" +
                     (if (nVideos > 0) "🎥 ${if (nVideos == 1) "O vídeo vai" else "Os $nVideos vídeos vão"} em seguida, só no Wi-Fi.\n\n" else "") +
-                    "Acompanhe em Conta › Enviados recentemente.")
+                    "Depois de enviado, o PDF e as fotos saem do celular sozinhos. Acompanhe em Conta › Enviados recentemente.")
                 .setPositiveButton("Enviar agora") { _, _ -> EnvioWorker.agendar(applicationContext, agora = true) }
                 .setNegativeButton("Esperar o Wi-Fi", null)
                 .show()
@@ -433,8 +440,6 @@ class MainActivity : ComponentActivity() {
     // ---------- câmera e seletor de arquivo ----------
     private fun abrirCamera() {
         val pasta = File(cacheDir, "fotos").apply { mkdirs() }
-        pasta.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 2 * 24 * 3600 * 1000L }
-            ?.forEach { it.delete() }      // limpa fotos antigas do cache
         val arquivo = File(pasta, "foto_${System.currentTimeMillis()}.jpg")
         val uri = FileProvider.getUriForFile(this, "$packageName.arquivos", arquivo)
         uriFoto = uri
@@ -619,6 +624,10 @@ class MainActivity : ComponentActivity() {
         /** Chamado logo antes de salvar o PDF: [{id, nome, secao, pergunta}]. */
         @JavascriptInterface
         fun videosNoRelatorio(lista: String) { videosDoRelatorio = lista }
+
+        /** Chamado logo antes de salvar o PDF: marca do rascunho de onde ele saiu (ponte.js). */
+        @JavascriptInterface
+        fun rascunhoDoRelatorio(marca: String) { rascunhoDoPdf = marca.take(40) }
 
         /** Relatórios do técnico e a situação de cada um (lista JSON). */
         @JavascriptInterface

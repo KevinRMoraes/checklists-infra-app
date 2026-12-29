@@ -17,6 +17,7 @@ class EnvioWorker(ctx: Context, parametros: WorkerParameters) : Worker(ctx, para
 
     override fun doWork(): Result = try {
         Acesso(applicationContext).enviarFila()
+        Limpeza.passagem(applicationContext)
         Result.success()
     } catch (e: IOException) {
         Result.retry()

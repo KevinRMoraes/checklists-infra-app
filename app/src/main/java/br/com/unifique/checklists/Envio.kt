@@ -29,7 +29,7 @@ import javax.crypto.spec.SecretKeySpec
  *  - Vai em partes: se a conexão cair, continua da parte em que parou.
  *  - Antes de fechar o envio, confere no GitHub se cada parte chegou inteira. O PC confere o SHA-256 de novo.
  */
-class Envio(private val pasta: File) {
+class Envio(private val pasta: File, private val apagarCopia: (String) -> Boolean) {
 
     /** Vem dentro dos dados criptografados do técnico. */
     class Credencial(val repositorio: String, val release: Long, val token: String, val chavePublica: String)
@@ -70,7 +70,7 @@ class Envio(private val pasta: File) {
 
     /** Põe o PDF na fila. O mesmo relatório gerado de novo antes de sair substitui o anterior. */
     fun enfileirar(pdf: ByteArray, nome: String, copia: String, login: String, chavePublica: String,
-                   videos: JSONArray = JSONArray()): String = synchronized(TRAVA) {
+                   videos: JSONArray = JSONArray(), rascunho: String = ""): String = synchronized(TRAVA) {
         val sorteio = SecureRandom()
         val id = ByteArray(8).also(sorteio::nextBytes).joinToString("") { "%02x".format(it) }
         val chave = ByteArray(32).also(sorteio::nextBytes)
@@ -95,7 +95,7 @@ class Envio(private val pasta: File) {
                 s.write(cifra.doFinal(pdf))
             }
             gravar(item, JSONObject().put("id", id).put("nome", nome).put("login", login).put("copia", copia)
-                .put("criado", agora()).put("situacao", "fila").put("enviadas", 0).put("partes", partes(item)).put("erro", "").put("videos", videos))
+                .put("criado", agora()).put("situacao", "fila").put("enviadas", 0).put("partes", partes(item)).put("erro", "").put("videos", videos).put("rascunho", rascunho))
         } catch (e: Throwable) {
             item.deleteRecursively()
             throw e
@@ -103,8 +103,10 @@ class Envio(private val pasta: File) {
         for (outro in itens()) {
             if (outro.name == id) continue
             val i = ler(outro)
-            if (i.getString("situacao") == "fila" && i.getInt("enviadas") == 0 && i.getString("nome") == nome && i.getString("login") == login)
+            if (i.getString("situacao") == "fila" && i.getInt("enviadas") == 0 && i.getString("nome") == nome && i.getString("login") == login) {
+                if (i.getString("copia").isNotEmpty() && i.getString("copia") != copia) apagarCopia(i.getString("copia"))
                 outro.deleteRecursively()
+            }
         }
         return id
     }
@@ -187,7 +189,16 @@ class Envio(private val pasta: File) {
         val i = ler(item)
         gravar(item, i.put("situacao", "enviado").put("enviadas", i.getInt("partes")).put("enviado_em", agora()).put("erro", ""))
         File(item, "envelope.bin").delete()
-        Unit
+        limparEnviados()
+    }
+
+    /** O PDF em Downloads só serve enquanto o relatório não saiu. Pega também os enviados por versões até a 1.0.14. */
+    fun limparEnviados() = synchronized(TRAVA) {
+        for (item in itens()) {
+            val i = ler(item)
+            if (i.getString("situacao") == "enviado" && i.getString("copia").isNotEmpty() && apagarCopia(i.getString("copia")))
+                gravar(item, i.put("copia", ""))
+        }
     }
 }
 
@@ -245,7 +256,14 @@ class CaixaGitHub(
 
     override fun subir(nome: String, dados: ByteArray) {
         ids.remove(nome)?.let { pedir("DELETE", "$api/repos/${c.repositorio}/releases/assets/$it") }   // sobra de envio interrompido
-        val (codigo, _) = pedir("POST", "$uploads/repos/${c.repositorio}/releases/${c.release}/assets?name=$nome", dados)
+        val (codigo, texto) = pedir("POST", "$uploads/repos/${c.repositorio}/releases/${c.release}/assets?name=$nome", dados)
         if (codigo != 201) throw IOException("HTTP $codigo")
+        // O celular apaga tudo depois do envio: a parte tem de ter chegado igual, não só com o mesmo tamanho
+        val resumo = JSONObject(texto).optString("digest")
+        val certo = "sha256:" + MessageDigest.getInstance("SHA-256").digest(dados).joinToString("") { "%02x".format(it) }
+        if (resumo.startsWith("sha256:") && resumo != certo) {
+            pedir("DELETE", "$api/repos/${c.repositorio}/releases/assets/${JSONObject(texto).getLong("id")}")
+            throw IOException("uma parte chegou diferente")
+        }
     }
 }
