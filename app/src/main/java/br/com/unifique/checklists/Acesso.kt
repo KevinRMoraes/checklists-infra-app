@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -20,9 +22,13 @@ import javax.crypto.spec.GCMParameterSpec
  *  - A sessão fica aberta até "Sair": a chave é guardada cifrada pelo Android Keystore.
  *  - Reset: acesso gerado de novo tem outra `emissao`; a senha pessoal e a sessão antigas deixam de valer.
  *
+ * Sincronização (item 2): a lista de acessos e os dados de cada técnico vêm do repositório público
+ * checklists-infra-dados, sempre criptografados. O que foi baixado fica guardado (ainda cifrado) para uso sem sinal.
+ * O acessos.json de dentro do APK só vale enquanto o app nunca baixou o de fora.
+ *
  * entrar() e trocarSenha() demoram de propósito (600 mil iterações): chamar fora da thread da tela.
  */
-class Acesso(private val ctx: Context) {
+class Acesso(private val ctx: Context, private val baixar: (String) -> String? = Nuvem::baixar) {
 
     private class Registro(val login: String, val nome: String, val emissao: String, val trancada: Cofre.Trancada)
     private class Pendente(val registro: Registro, val senhaPadrao: String, val chaveDados: ByteArray)
@@ -37,18 +43,87 @@ class Acesso(private val ctx: Context) {
     private val prefs = ctx.getSharedPreferences("acesso", Context.MODE_PRIVATE)
     private var pendente: Pendente? = null      // entrou com a senha padrão e ainda não escolheu a sua
 
-    private val registros: List<Registro> by lazy {
-        val lista = JSONObject(ctx.assets.open("acessos.json").bufferedReader().use { it.readText() }).getJSONArray("acessos")
-        (0 until lista.length()).map { i ->
+    private val arquivoAcessos = File(ctx.filesDir, "acessos.json")
+    private var registros: List<Registro> = carregarRegistros()
+
+    private fun carregarRegistros(): List<Registro> {
+        val baixado = try { lerRegistros(arquivoAcessos.readText()) } catch (e: Exception) { null }
+        return baixado ?: lerRegistros(ctx.assets.open("acessos.json").bufferedReader().use { it.readText() })
+    }
+
+    private fun lerRegistros(texto: String): List<Registro> {
+        val j = JSONObject(texto)
+        require(j.getInt("versao") == 1) { "versão desconhecida" }
+        val lista = j.getJSONArray("acessos")
+        return (0 until lista.length()).map { i ->
             val a = lista.getJSONObject(i)
-            Registro(a.getString("login"), a.getString("nome"), a.getString("emissao"), lerTrancada(a))
+            val login = a.getString("login")
+            val emissao = a.getString("emissao")
+            require(emissao.matches(Regex("[0-9a-f]{16}"))) { "emissão inválida" }      // vira nome de arquivo
+            Registro(login, a.getString("nome").ifBlank { login }, emissao, lerTrancada(a))
+        }.also { require(it.isNotEmpty()) { "lista vazia" } }
+    }
+
+    // ---------- sincronização ----------
+    /** Baixa a lista de acessos. false = sem internet (ou lista ilegível): continua valendo a que já estava. */
+    fun atualizarAcessos(): Boolean = try {
+        val texto = baixar("acessos.json")          // a rede fica fora do synchronized: a tela não pode esperar por ela
+        if (texto != null) receberAcessos(texto)
+        true
+    } catch (e: Exception) { false }
+
+    @Synchronized
+    private fun receberAcessos(texto: String) {
+        val novos = lerRegistros(texto)             // inválido: lança erro e nada muda
+        gravar(arquivoAcessos, texto)
+        registros = novos
+        val validos = novos.map { arquivoDados(it).name }
+        ctx.filesDir.listFiles()?.filter { it.name.startsWith("dados_") && it.name !in validos }?.forEach { it.delete() }
+    }
+
+    /** {situacao}: ok | sem_internet | sem_dados | erro_dados | sem_login. Chamar fora da thread da tela. */
+    fun sincronizar(): JSONObject {
+        fun r(s: String) = JSONObject().put("situacao", s)
+        val online = atualizarAcessos()
+        val dono = synchronized(this) { sessaoAberta() }?.first ?: return r("sem_login")
+        if (!online) return r("sem_internet")
+        val texto = try { baixar("d/${dono.emissao}.json") } catch (e: Exception) { return r("sem_internet") }
+            ?: return r("sem_dados")
+        return synchronized(this) {
+            val (reg, chave) = sessaoAberta() ?: return r("sem_login")
+            if (reg.emissao != dono.emissao) return r("sem_login")        // trocou de técnico no meio
+            if (abrirDados(texto, reg, chave) == null) return r("erro_dados")   // não troca dado bom por ruim
+            gravar(arquivoDados(reg), texto)
+            r("ok")
         }
+    }
+
+    /** Dados do técnico logado, descriptografados, ou null se ainda não baixou. */
+    @Synchronized
+    fun dados(): String? {
+        val (reg, chave) = sessaoAberta() ?: return null
+        val arquivo = arquivoDados(reg)
+        return if (arquivo.exists()) abrirDados(arquivo.readText(), reg, chave) else null
+    }
+
+    private fun abrirDados(texto: String, r: Registro, chave: ByteArray): String? = try {
+        val j = JSONObject(texto)
+        if (j.getInt("versao") != 1) null
+        else Cofre.abrirDados(chave, j.getString("iv"), j.getString("dados"), Cofre.contexto("dados", r.login, r.emissao))
+    } catch (e: Exception) { null }
+
+    private fun arquivoDados(r: Registro) = File(ctx.filesDir, "dados_${r.emissao}.json")
+
+    private fun gravar(destino: File, texto: String) {
+        val temporario = File(destino.path + ".tmp")
+        temporario.writeText(texto)
+        if (!temporario.renameTo(destino)) throw IOException("não consegui gravar ${destino.name}")
     }
 
     /** {logado, login, nome} */
     @Synchronized
     fun sessao(): JSONObject {
-        val r = try { registroDaSessao() } catch (e: Exception) { null }
+        val r = sessaoAberta()?.first
         return JSONObject().put("logado", r != null).put("login", r?.login ?: "").put("nome", r?.nome ?: "")
     }
 
@@ -148,13 +223,15 @@ class Acesso(private val ctx: Context) {
     }
 
     /** Só vale se a emissão for a atual e o Keystore conseguir abrir a chave. */
-    private fun registroDaSessao(): Registro? {
+    private fun sessaoAberta(): Pair<Registro, ByteArray>? = try { lerSessao() } catch (e: Exception) { null }
+
+    private fun lerSessao(): Pair<Registro, ByteArray>? {
         val j = JSONObject(prefs.getString("sessao", null) ?: return null)
         val r = registros.firstOrNull { it.login == j.getString("login") && it.emissao == j.getString("emissao") } ?: return null
         val chave = chaveKeystore(false) ?: return null
-        Cipher.getInstance("AES/GCM/NoPadding").apply {
+        val chaveDados = Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(Cipher.DECRYPT_MODE, chave, GCMParameterSpec(128, Base64.decode(j.getString("iv"), Base64.NO_WRAP)))
         }.doFinal(Base64.decode(j.getString("chave"), Base64.NO_WRAP))
-        return r
+        return r to chaveDados
     }
 }

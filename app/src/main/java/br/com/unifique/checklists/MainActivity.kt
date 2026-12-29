@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     private val acesso by lazy { Acesso(applicationContext) }      // login por técnico (fase 2)
     private val conferindoSenha = AtomicBoolean(false)
+    private val sincronizando = AtomicBoolean(false)
 
     data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
 
@@ -461,13 +462,31 @@ class MainActivity : ComponentActivity() {
         fun sessao(): String = acesso.sessao().toString()
 
         @JavascriptInterface
-        fun entrar(login: String, senha: String) = conferirSenha { acesso.entrar(login, senha) }
+        fun entrar(login: String, senha: String) = conferirSenha {
+            acesso.atualizarAcessos()          // login criado ou resetado agora há pouco; sem internet, usa a lista guardada
+            acesso.entrar(login, senha)
+        }
 
         @JavascriptInterface
         fun trocarSenha(nova: String, repetida: String) = conferirSenha { acesso.trocarSenha(nova, repetida) }
 
         @JavascriptInterface
         fun sair() = acesso.sair()
+
+        /** Baixa acessos e dados em segundo plano; responde por window.respostaSincronia. */
+        @JavascriptInterface
+        fun sincronizar() {
+            if (!sincronizando.compareAndSet(false, true)) return
+            Thread {
+                val r = try { acesso.sincronizar() } catch (e: Exception) { JSONObject().put("situacao", "erro_dados") }
+                sincronizando.set(false)
+                runOnUiThread { web.evaluateJavascript("window.respostaSincronia && respostaSincronia($r)", null) }
+            }.start()
+        }
+
+        /** Dados do técnico logado (JSON), ou "" se ainda não baixou. */
+        @JavascriptInterface
+        fun dadosTecnico(): String = try { acesso.dados() ?: "" } catch (e: Exception) { "" }
 
         @JavascriptInterface
         fun infoChecklist(): String {

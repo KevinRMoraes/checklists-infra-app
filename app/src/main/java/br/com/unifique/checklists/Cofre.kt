@@ -1,8 +1,10 @@
 package br.com.unifique.checklists
 
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -43,6 +45,23 @@ object Cofre {
         } catch (e: IllegalArgumentException) {
             null
         }
+    }
+
+    /** Dados do técnico publicados pelo Gestão Infra (AES-256-GCM + gzip). null = chave errada ou arquivo adulterado. */
+    fun abrirDados(chaveDados: ByteArray, iv: String, dados: String, contexto: String): String? = try {
+        val b64 = Base64.getDecoder()
+        val puro = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(chaveDados, "AES"), GCMParameterSpec(128, b64.decode(iv)))
+            updateAAD(contexto.toByteArray(Charsets.UTF_8))
+            doFinal(b64.decode(dados))
+        }
+        GZIPInputStream(puro.inputStream()).use { String(it.readBytes(), Charsets.UTF_8) }
+    } catch (e: GeneralSecurityException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: IOException) {
+        null
     }
 
     private fun cifra(modo: Int, senha: String, sal: ByteArray, iteracoes: Int, iv: ByteArray, contexto: String): Cipher {

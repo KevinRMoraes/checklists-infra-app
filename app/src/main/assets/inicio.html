@@ -32,6 +32,10 @@
   .mostrar input{width:20px;height:20px;margin:0;}
   .erro{color:#B3261E;font-size:14px;font-weight:700;margin-top:12px;}
   .titulo{font-size:18px;font-weight:700;margin-bottom:4px;}
+  .grupo{border-top:1px solid var(--linha);margin-top:10px;padding-top:10px;font-size:14px;line-height:1.5;}
+  .grupo b{display:block;}
+  .grupo div{word-break:break-word;}
+  .aviso-sync{font-size:13px;color:var(--suave);margin-top:4px;}
   .linha-tecnico{display:flex;align-items:center;justify-content:space-between;gap:12px;}
   .linha-tecnico button{border:1.5px solid var(--roxo);background:#fff;color:var(--roxo);border-radius:10px;padding:10px 16px;font-size:14px;font-weight:700;}
 </style>
@@ -72,6 +76,12 @@
   <div class="cartao linha-tecnico">
     <div><div class="rotulo">Técnico</div><div class="nome" id="nomeTecnico"></div></div>
     <button type="button" id="btSessao"></button>
+  </div>
+  <div class="cartao" id="cartaoDados" hidden>
+    <div class="rotulo">Meus dados</div>
+    <div id="dados"></div>
+    <div class="aviso-sync" id="avisoSync" role="status"></div>
+    <button type="button" class="botao botao--importar" id="btSync">Atualizar dados</button>
   </div>
   <div class="cartao">
     <div class="rotulo">Checklist carregado</div>
@@ -141,8 +151,53 @@
     logado = !!s.logado;
     $("nomeTecnico").textContent = logado ? s.nome : "Sem login";
     $("btSessao").textContent = logado ? "Sair" : "Entrar";
+    $("cartaoDados").hidden = !logado;
+    if (logado) mostrarDados();
     mostrarTela(logado || localStorage.getItem("app_sem_login") === "1" ? "telaInicio" : "telaLogin");
   }
+
+  // ---------- dados do técnico (baixados e descriptografados pelo app) ----------
+  function dataBr(iso){ const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d)/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : "data desconhecida"; }
+  function mostrarDados(){
+    let d = null;
+    try { d = JSON.parse(AndroidApp.dadosTecnico() || "null"); } catch (e) {}
+    if (!d) { $("dados").innerHTML = '<div class="vazio">Nenhum dado baixado ainda.</div>'; return; }
+    if (d.nome) $("nomeTecnico").textContent = d.nome;
+    const grupos = [];
+    const grupo = (titulo, linhas) => { if (linhas.length) grupos.push(`<div class="grupo"><b>${esc(titulo)}</b>${linhas.map(l => `<div>${esc(l)}</div>`).join("")}</div>`); };
+    const pops = d.pops || {};
+    [["movel", "POPs Móvel"], ["fixa", "POPs Fixa"], ["colocation", "POPs Colocation"], ["radio", "POPs Via Rádio"]].forEach(([k, t]) => {
+      const l = pops[k] || []; grupo(`${t} (${l.length})`, l);
+    });
+    const equip = e => e ? [[e.modelo, e.placa, e.ano].filter(Boolean).join(" · ")].filter(Boolean) : [];
+    grupo("Veículo", equip(d.veiculo));
+    grupo("Reboque", equip(d.reboque));
+    grupo("Geradores", (d.geradores || []).map(g => [g.marca, g.modelo].filter(Boolean).join(" ")).filter(Boolean));
+    $("dados").innerHTML = `<div class="data">Publicado em ${esc(dataBr(d.publicado_em))}</div>` + grupos.join("");
+  }
+  function sincronizar(){
+    $("btSync").disabled = true;
+    $("avisoSync").textContent = "Atualizando…";
+    AndroidApp.sincronizar();
+  }
+  window.respostaSincronia = function (r) {                      // chamado pelo app
+    $("btSync").disabled = false;
+    $("avisoSync").textContent = {
+      ok: "Dados atualizados ✔",
+      sem_internet: "Sem internet: usando os dados guardados no celular.",
+      sem_dados: "O Kevin ainda não publicou dados para este login.",
+      erro_dados: "Não consegui ler os dados novos. Os anteriores continuam valendo. Avise o Kevin."
+    }[r.situacao] || "";
+    if (r.situacao === "sem_login") {
+      if (!logado) return;                                       // já estava sem login: nada a fazer
+      abrirTelaCerta();
+      const e = $("telaLogin").querySelector(".erro");
+      if (!logado) { e.textContent = "O seu acesso foi renovado. Entre com a nova senha padrão."; e.hidden = false; }
+      else sincronizar();                                        // entrou enquanto a conferência anterior terminava
+    } else if (logado) mostrarDados();
+  };
+  $("btSync").addEventListener("click", sincronizar);
+
   window.respostaLogin = function (r) {                          // chamado pelo app
     const form = $(telaAtual);
     if (form.tagName !== "FORM") return;
@@ -156,6 +211,7 @@
     } else {
       localStorage.removeItem("app_sem_login");
       abrirTelaCerta();
+      sincronizar();
     }
   };
   $("telaLogin").addEventListener("submit", ev => {
@@ -178,6 +234,7 @@
     abrirTelaCerta();
   });
   abrirTelaCerta();
+  sincronizar();                                                 // a cada abertura do app
 </script>
 </body>
 </html>
