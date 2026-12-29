@@ -11,7 +11,6 @@ import android.provider.Settings
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -39,22 +38,18 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Checklists Unifique — fase 1 (28/12/2026).
+ * Checklists Unifique.
  *
- * Roda o MESMO checklist .html que o Gestão Infra gera, num navegador interno nosso, com o que o visualizador
- * do WhatsApp bloqueia: câmera (campo de foto), fotos do rascunho (IndexedDB, que exige "contexto seguro"),
- * salvar o PDF e compartilhar pelo WhatsApp.
+ * Abre os checklists do técnico logado (baixados e descriptografados por Acesso.kt, montados por Montador.kt) num
+ * navegador interno, com câmera, fotos do rascunho (IndexedDB, que exige "contexto seguro"), PDF e compartilhar.
  *
- * As páginas são servidas em https://appassets.androidplatform.net/ (WebViewAssetLoader): é um endereço https
- * "de mentira", só dentro do app, mas conta como contexto seguro — sem internet, sem servidor.
- *   /app/...   -> arquivos do próprio app (inicio.html, ponte.js)
- *   /dados/... -> checklist.html que o técnico carregou (cópia guardada no armazenamento interno do app)
+ * As páginas são servidas em https://appassets.androidplatform.net/: é um endereço https "de mentira", só dentro do
+ * app, mas conta como contexto seguro — sem internet, sem servidor.
+ *   /app/...                    -> arquivos do próprio app (inicio.html, ponte.js, menu.js)
+ *   /dados/meu-checklist.html   -> checklists do técnico, montados na hora
  */
 class MainActivity : ComponentActivity() {
 
@@ -64,8 +59,6 @@ class MainActivity : ComponentActivity() {
         private const val URL_CONTA = "$URL_INICIO?conta=1"        // tela inicial sem pular para o checklist
         private const val URL_MEU = "https://$HOST/dados/meu-checklist.html"   // montado na hora, nunca gravado aberto
         private const val INTERVALO_SINCRONIA_MS = 10 * 60_000L
-        private const val URL_CHECKLIST = "https://$HOST/dados/checklist.html"
-        private const val PREFS = "checklist"
         private const val ESTADO_URI_FOTO = "uri_foto"
         // Atualização automática (etapa 1): última versão publicada no GitHub (Releases do repositório do app)
         private const val URL_ULTIMA_VERSAO = "https://api.github.com/repos/KevinRMoraes/checklists-infra-app/releases/latest"
@@ -87,13 +80,10 @@ class MainActivity : ComponentActivity() {
 
     data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
 
-    private val pastaDados by lazy { File(filesDir, "publico").apply { mkdirs() } }
-
     private val carregador by lazy {
         WebViewAssetLoader.Builder()
             .setDomain(HOST)
             .addPathHandler("/app/", WebViewAssetLoader.AssetsPathHandler(this))
-            .addPathHandler("/dados/", WebViewAssetLoader.InternalStoragePathHandler(this, pastaDados))
             .build()
     }
 
@@ -103,9 +93,6 @@ class MainActivity : ComponentActivity() {
     }
     private val escolherArquivo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         entregarArquivo(uri)
-    }
-    private val escolherChecklist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importarChecklist(uri)
     }
     private val pedirGps = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val ok = r.values.any { it }
@@ -226,7 +213,7 @@ class MainActivity : ComponentActivity() {
                 web.evaluateJavascript(js) { r ->
                     if (r == "1") return@evaluateJavascript
                     when {
-                        web.url == URL_MEU || web.url?.startsWith(URL_CHECKLIST) == true -> web.loadUrl(URL_CONTA)
+                        web.url == URL_MEU -> web.loadUrl(URL_CONTA)
                         else -> finish()
                     }
                 }
@@ -236,7 +223,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) verificarAtualizacao(perguntar = true)
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(URL_INICIO)
-        tratarIntent(intent)
+        File(filesDir, "publico").deleteRecursively()      // .html que vinha pelo WhatsApp (até a 1.0.9)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -249,27 +236,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // app que ficou dias aberto em segundo plano também recebe POP novo
         if (System.currentTimeMillis() - ultimaSincronia > INTERVALO_SINCRONIA_MS && web.url == URL_MEU) sincronizar()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        tratarIntent(intent)
-    }
-
-    /** "Abrir com" / "Compartilhar" o .html a partir do WhatsApp ou do app Arquivos. */
-    private fun tratarIntent(intent: Intent?) {
-        val uri: Uri? = when (intent?.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
-            }
-            else -> null
-        }
-        if (uri != null) {
-            intent?.action = null          // não importar de novo ao girar a tela
-            importarChecklist(uri)
-        }
     }
 
     // ---------- atualização automática ----------
@@ -314,7 +280,7 @@ class MainActivity : ComponentActivity() {
             .setTitle("Nova versão disponível")
             .setMessage("Versão ${nova.nome} do app (você está na ${Ponte().versao()}).\n\n" +
                 (if (nova.notas.isNotBlank()) "O que mudou: ${nova.notas}\n\n" else "") +
-                "O rascunho e o checklist carregado continuam depois de atualizar.")
+                "O rascunho continua depois de atualizar.")
             .setPositiveButton("Atualizar agora") { _, _ -> baixarEInstalar(nova) }
             .setNegativeButton("Depois", null)
             .show()
@@ -417,42 +383,6 @@ class MainActivity : ComponentActivity() {
         escolherArquivo.launch(mimes.toTypedArray())
     }
 
-    // ---------- carregar o checklist ----------
-    private fun importarChecklist(uri: Uri) {
-        try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("arquivo vazio")
-            val inicio = String(bytes, 0, minOf(bytes.size, 4000), Charsets.UTF_8)
-            if (!inicio.contains("<html", ignoreCase = true) || !inicio.contains("Checklist", ignoreCase = true)) {
-                AlertDialog.Builder(this)
-                    .setTitle("Arquivo não reconhecido")
-                    .setMessage("Este arquivo não parece ser um checklist da Unifique. Carregue o .html que o Kevin mandou.")
-                    .setPositiveButton("OK", null).show()
-                return
-            }
-            File(pastaDados, "checklist.html").writeBytes(bytes)
-            val agora = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR")).format(Date())
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString("nome", nomeDoArquivo(uri) ?: "checklist.html")
-                .putString("importadoEm", agora)
-                .apply()
-            web.clearCache(false)          // garante que abre o arquivo novo, não o anterior
-            aviso("Checklist carregado ✔")
-            web.loadUrl(URL_CHECKLIST)
-        } catch (e: Exception) {
-            AlertDialog.Builder(this)
-                .setTitle("Não consegui carregar")
-                .setMessage("Erro ao ler o arquivo: ${e.message}")
-                .setPositiveButton("OK", null).show()
-        }
-    }
-
-    private fun nomeDoArquivo(uri: Uri): String? = try {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    } catch (e: Exception) { null }
-
     // ---------- salvar e compartilhar ----------
     private fun nomeSeguro(nome: String): String =
         nome.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(150).ifBlank { "arquivo" }
@@ -533,31 +463,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun dadosTecnico(): String = try { acesso.resumo() ?: "" } catch (e: Exception) { "" }
 
-        @JavascriptInterface
-        fun infoChecklist(): String {
-            val p = getSharedPreferences(PREFS, MODE_PRIVATE)
-            val tem = File(pastaDados, "checklist.html").exists()
-            return JSONObject()
-                .put("tem", tem)
-                .put("nome", p.getString("nome", "") ?: "")
-                .put("importadoEm", p.getString("importadoEm", "") ?: "")
-                .toString()
-        }
-
-        @JavascriptInterface
-        fun importar() = runOnUiThread {
-            escolherChecklist.launch(arrayOf("text/html", "application/octet-stream", "*/*"))
-        }
-
         /** Botão da tela inicial: atualizar (se já achou versão nova) ou procurar de novo. */
         @JavascriptInterface
         fun atualizar() = runOnUiThread {
             val nova = atualizacao
             if (nova != null) perguntarAtualizacao(nova) else verificarAtualizacao(perguntar = true, avisarSeNada = true)
         }
-
-        @JavascriptInterface
-        fun abrirChecklist() = runOnUiThread { web.loadUrl(URL_CHECKLIST) }
 
         @JavascriptInterface
         fun voltarInicio() = runOnUiThread { web.loadUrl(URL_CONTA) }

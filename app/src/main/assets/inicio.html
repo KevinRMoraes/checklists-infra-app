@@ -24,7 +24,6 @@
   .faixa-atualizacao{display:none;background:#F5EC5A;color:#14181B;border-radius:12px;padding:14px 16px;margin-bottom:14px;font-weight:700;font-size:15px;}
   .faixa-atualizacao button{display:block;width:100%;margin-top:10px;border:none;border-radius:10px;padding:13px;background:#212492;color:#fff;font-size:15px;font-weight:700;}
   .verificar{display:block;margin:4px auto 0;background:none;border:none;color:#4A5560;text-decoration:underline;font-size:13px;padding:8px;}
-  ol{margin:6px 0 0 18px;padding:0;font-size:14px;line-height:1.55;color:#2b3036;}
   [hidden]{display:none !important;}
   .campo{display:block;font-size:14px;font-weight:700;margin-top:12px;}
   .campo input{display:block;width:100%;margin-top:5px;padding:13px;font-size:16px;border:1.5px solid var(--linha);border-radius:10px;background:#fff;color:#14181B;}
@@ -59,7 +58,6 @@
     <label class="mostrar"><input type="checkbox" class="ver-senha"> Mostrar senha</label>
     <div class="erro" role="alert" hidden></div>
     <button type="submit" class="botao botao--abrir">Entrar</button>
-    <button type="button" class="verificar" id="btPular">Continuar sem login (fase de teste)</button>
   </form>
 
   <form class="cartao" id="telaTroca" hidden>
@@ -75,7 +73,7 @@
   <div id="telaInicio" hidden>
   <div class="cartao linha-tecnico">
     <div><div class="rotulo">Técnico</div><div class="nome" id="nomeTecnico"></div></div>
-    <button type="button" id="btSessao"></button>
+    <button type="button" id="btSessao">Sair</button>
   </div>
   <button type="button" class="botao botao--abrir" id="btMeu" style="margin:0 0 14px" hidden>▶ Abrir meus checklists</button>
   <div class="cartao" id="cartaoDados" hidden>
@@ -84,47 +82,18 @@
     <div class="aviso-sync" id="avisoSync" role="status"></div>
     <button type="button" class="botao botao--importar" id="btSync">Atualizar dados</button>
   </div>
-  <div class="cartao">
-    <div class="rotulo" id="rotuloCarregado">Checklist carregado</div>
-    <div id="info"></div>
-    <button type="button" class="botao botao--abrir" id="btAbrir">▶ Abrir checklist</button>
-    <button type="button" class="botao botao--importar" id="btImportar">📂 Carregar checklist novo</button>
-  </div>
-  <div class="cartao">
-    <div class="rotulo">Como carregar o checklist que chegou no WhatsApp</div>
-    <ol>
-      <li>No WhatsApp, abra a conversa e toque no arquivo do checklist (.html).</li>
-      <li>Toque em <b>⋮</b> e depois em <b>Compartilhar</b> (ou <b>Abrir com</b>) e escolha <b>Checklists Unifique</b>.</li>
-      <li>Se não aparecer: baixe o arquivo, volte aqui e toque em <b>Carregar checklist novo</b>. Ele fica na pasta <b>Downloads</b> ou <b>WhatsApp Documents</b>.</li>
-    </ol>
-  </div>
   </div>
   <button type="button" class="verificar" id="btVerificar">Procurar atualização do app</button>
 </div>
 <script>
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-  function atualizar(){
-    let info = {};
-    try { info = JSON.parse(AndroidApp.infoChecklist()); } catch (e) {}
-    try { document.getElementById("versao").textContent = "versão " + AndroidApp.versao() + " · atualização automática ativa"; } catch (e) {}
-    const el = document.getElementById("info");
-    if (info.tem) {
-      el.innerHTML = `<div class="nome">${esc(info.nome)}</div><div class="data">carregado em ${esc(info.importadoEm)}</div>`;
-    } else {
-      el.innerHTML = `<div class="vazio">Nenhum checklist carregado ainda. Carregue o arquivo que o Kevin mandou no WhatsApp.</div>`;
-    }
-    document.getElementById("btAbrir").disabled = !info.tem;
-  }
-  document.getElementById("btAbrir").addEventListener("click", () => AndroidApp.abrirChecklist());
-  document.getElementById("btImportar").addEventListener("click", () => AndroidApp.importar());
-  window.atualizarInicio = atualizar;
+  try { document.getElementById("versao").textContent = "versão " + AndroidApp.versao() + " · atualização automática ativa"; } catch (e) {}
   window.mostrarAtualizacao = function (versao) {      // chamado pelo app quando confere o GitHub
     document.getElementById("faixaAtualizacao").style.display = versao ? "block" : "none";
     document.getElementById("versaoNova").textContent = versao || "";
   };
   document.getElementById("btAtualizar").addEventListener("click", () => AndroidApp.atualizar());
-  document.getElementById("btVerificar").addEventListener("click", () => AndroidApp.atualizar());     // chamado pelo app depois de carregar um arquivo novo
-  atualizar();
+  document.getElementById("btVerificar").addEventListener("click", () => AndroidApp.atualizar());
 
   // ---------- login por técnico (a conferência da senha é feita no app: Acesso.kt) ----------
   const $ = id => document.getElementById(id);
@@ -150,13 +119,11 @@
     let s = {};
     try { s = JSON.parse(AndroidApp.sessao()); } catch (e) {}
     logado = !!s.logado;
-    $("nomeTecnico").textContent = logado ? s.nome : "Sem login";
-    $("btSessao").textContent = logado ? "Sair" : "Entrar";
+    $("nomeTecnico").textContent = s.nome || "";
     $("cartaoDados").hidden = !logado;
     $("btMeu").hidden = true;
-    $("rotuloCarregado").textContent = logado ? "Plano B: checklist recebido pelo WhatsApp" : "Checklist carregado";
     if (logado) mostrarDados();
-    mostrarTela(logado || localStorage.getItem("app_sem_login") === "1" ? "telaInicio" : "telaLogin");
+    mostrarTela(logado ? "telaInicio" : "telaLogin");
   }
 
   // ---------- dados do técnico (baixados e descriptografados pelo app) ----------
@@ -218,7 +185,6 @@
       $("nomeTroca").textContent = r.nome;
     } else {
       abrirDireto = true;
-      localStorage.removeItem("app_sem_login");
       abrirTelaCerta();
       sincronizar();
     }
@@ -236,10 +202,8 @@
   document.querySelectorAll(".ver-senha").forEach(c => c.addEventListener("change", () => {
     c.closest("form").querySelectorAll("input:not([type=checkbox]):not(#login)").forEach(i => { i.type = c.checked ? "text" : "password"; });
   }));
-  $("btPular").addEventListener("click", () => { localStorage.setItem("app_sem_login", "1"); abrirTelaCerta(); });
   $("btSessao").addEventListener("click", () => {
-    if (logado) AndroidApp.sair();
-    localStorage.removeItem("app_sem_login");
+    AndroidApp.sair();
     abrirTelaCerta();
   });
   abrirTelaCerta();

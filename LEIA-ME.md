@@ -2,7 +2,7 @@
 
 App que roda os checklists do Gestão Infra no celular do técnico, com tudo o que o visualizador do WhatsApp bloqueia: câmera, fotos do rascunho, salvar o PDF e enviar pelo WhatsApp.
 
-**Fase 1 (esta versão):** o app abre o **mesmo arquivo .html** que o Gestão Infra já gera. No Gestão Infra nada muda.
+O técnico entra com o login dele e o app abre direto nos checklists, com os POPs dele. Tudo vem do Gestão Infra pelo repositório `checklists-infra-dados`, criptografado.
 
 ---
 
@@ -29,9 +29,9 @@ App que roda os checklists do Gestão Infra no celular do técnico, com tudo o q
 
 ## Como o técnico usa
 
-1. Você manda o checklist .html pelo WhatsApp, como hoje.
-2. No WhatsApp, ele toca no arquivo → **⋮** → **Compartilhar** (ou **Abrir com**) → **Checklists Unifique**. Se a opção não aparecer, ele baixa o arquivo e, no app, toca em **Carregar checklist novo**.
-3. Faz a vistoria normalmente. Ao gerar o relatório, o PDF fica em **Downloads › Checklists Unifique** e o app oferece **Enviar** pelo WhatsApp.
+1. Entra com o login e a senha padrão, e cria a senha dele.
+2. O app abre nos checklists. Ele faz a vistoria normalmente, com ou sem internet.
+3. Ao gerar o relatório, o PDF fica em **Downloads › Checklists Unifique** e o app oferece **Enviar**.
 
 ## O que muda em relação ao navegador
 
@@ -43,7 +43,7 @@ App que roda os checklists do Gestão Infra no celular do técnico, com tudo o q
 
 | Arquivo | O que faz |
 |---|---|
-| `app/src/main/java/.../MainActivity.kt` | navegador interno, câmera, seletor de arquivo, GPS, salvar e compartilhar, carregar o checklist |
+| `app/src/main/java/.../MainActivity.kt` | navegador interno, câmera, seletor de arquivo, GPS, salvar e compartilhar |
 | `app/src/main/assets/inicio.html` | tela inicial do app |
 | `app/src/main/assets/ponte.js` | roda antes do checklist: rascunho persistente, download → Downloads, compartilhar → WhatsApp |
 | `app/src/main/java/.../Acesso.kt` | login por técnico: 1º uso, senha pessoal, sessão, limite de tentativas |
@@ -53,15 +53,15 @@ App que roda os checklists do Gestão Infra no celular do técnico, com tudo o q
 | `.github/workflows/gerar-chave.yml` | gera a chave de assinatura (uma vez) |
 | `.github/workflows/gerar-apk.yml` | compila e assina o APK a cada alteração |
 
-## Login por técnico (fase 2, item 1 — em teste)
+## Login por técnico (fase 2)
 
-- O login ainda é **opcional**: "Continuar sem login" abre o app como antes. Vira obrigatório quando todos tiverem acesso.
+- O login é **obrigatório** desde a 1.0.10.
 - **1º uso:** o técnico entra com a senha padrão e o app exige que ele crie a dele (6 caracteres ou mais). A senha pessoal nunca sai do celular.
 - **Depois:** o app fica logado até tocar em **Sair**. Funciona sem internet.
 - **5 senhas erradas** seguidas bloqueiam por 1 minuto.
 - **Reset:** no Gestão Infra, Cadastro de Técnicos → Acesso ao app → Resetar senha. O app volta a pedir a senha padrão.
 - **Dados do técnico:** ao abrir, o app baixa os dados do repositório público `checklists-infra-dados`, sempre criptografados, e guarda para usar sem sinal. Quem publica é o Gestão Infra (`app_publicacao.py`).
-- **Checklist na abertura:** com o técnico logado, o app abre direto nos checklists dele. As perguntas também vêm criptografadas do repositório de dados: mudança em pergunta chega sem versão nova do app. O .html pelo WhatsApp continua funcionando como plano B, na tela **Conta**.
+- **Checklist na abertura:** com o técnico logado, o app abre direto nos checklists dele. As perguntas também vêm criptografadas do repositório de dados: mudança em pergunta chega sem versão nova do app. O .html pelo WhatsApp deixou de ser aceito na 1.0.10.
 - **Nunca** escreva senhas neste repositório: ele é público.
 
-**Próximos itens da fase 2:** o checklist passa a ficar dentro do app, e o Gestão Infra manda só um arquivo de dados por técnico (`dados_<técnico>.json`).
+**Próximo item da fase 2:** enviar o relatório pelo GitHub.
