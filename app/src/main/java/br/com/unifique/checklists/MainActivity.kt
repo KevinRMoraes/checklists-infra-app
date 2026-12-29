@@ -381,7 +381,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog.Builder(this)
                 .setTitle("Relatório pronto ✔")
                 .setMessage("\"$nome\" está na fila e vai sozinho quando o celular estiver no Wi-Fi.\n\n" +
-                    "Quer enviar agora, usando os dados móveis se precisar?\n\nAcompanhe em Conta › Meus relatórios.")
+                    "Quer enviar agora, usando os dados móveis se precisar?\n\nAcompanhe em Conta › Enviados recentemente.")
                 .setPositiveButton("Enviar agora") { _, _ -> EnvioWorker.agendar(applicationContext, agora = true) }
                 .setNegativeButton("Esperar o Wi-Fi", null)
                 .show()

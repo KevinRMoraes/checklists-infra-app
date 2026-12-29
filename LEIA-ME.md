@@ -69,6 +69,6 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 
 - Ao gerar o PDF, o app guarda uma cópia em Downloads e põe o relatório numa fila, criptografado de modo que só o Gestão Infra abre.
 - A fila sai sozinha no **Wi-Fi**, mesmo com o app fechado, ou na hora com **Enviar agora**. Se a conexão cair, continua de onde parou.
-- A situação aparece em **Conta › Meus relatórios**: na fila, enviado, recebido, aprovado ou recusado (com o motivo).
+- A situação aparece em **Conta › Enviados recentemente**: na fila, enviado, recebido, aprovado ou recusado (com o motivo).
 - O destino é o repositório privado `checklists-infra-entrada`. O endereço e o token chegam ao app dentro dos dados criptografados do técnico; **nunca** ficam aqui.
 - Enquanto o Gestão Infra não publicar o token, o app oferece o WhatsApp, como antes.

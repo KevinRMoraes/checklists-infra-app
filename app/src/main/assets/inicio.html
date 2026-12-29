@@ -34,6 +34,8 @@
   .grupo{border-top:1px solid var(--linha);margin-top:10px;padding-top:10px;font-size:14px;line-height:1.5;}
   .grupo b{display:block;}
   .grupo div{word-break:break-word;}
+  .em-aberto{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;background:none;border:0;border-top:1px solid var(--linha);padding:14px 0 6px;text-align:left;color:inherit;font-family:inherit;font-size:15px;}
+  .em-aberto .st{display:block;color:#A33A00;margin-top:2px;}
   .aviso-sync{font-size:13px;color:var(--suave);margin-top:4px;}
   .linha-tecnico{display:flex;align-items:center;justify-content:space-between;gap:12px;}
   .linha-tecnico button{border:1.5px solid var(--roxo);background:#fff;color:var(--roxo);border-radius:10px;padding:10px 16px;font-size:14px;font-weight:700;}
@@ -76,16 +78,19 @@
     <button type="button" id="btSessao">Sair</button>
   </div>
   <button type="button" class="botao botao--abrir" id="btMeu" style="margin:0 0 14px" hidden>▶ Abrir meus checklists</button>
-  <div class="cartao" id="cartaoRelatorios" hidden>
-    <div class="rotulo">Meus relatórios</div>
+  <div class="cartao">
+    <div class="rotulo">Em andamento</div>
+    <div id="andamento"></div>
+  </div>
+  <div class="cartao">
+    <div class="rotulo">Enviados recentemente</div>
     <div id="relatorios"></div>
     <button type="button" class="botao botao--abrir" id="btEnviar" hidden>Enviar agora</button>
   </div>
-  <div class="cartao" id="cartaoDados" hidden>
-    <div class="rotulo">Meus dados</div>
+  <div class="cartao">
     <div id="dados"></div>
     <div class="aviso-sync" id="avisoSync" role="status"></div>
-    <button type="button" class="botao botao--importar" id="btSync">Atualizar dados</button>
+    <button type="button" class="verificar" id="btSync">Atualizar dados</button>
   </div>
   </div>
   <button type="button" class="verificar" id="btVerificar">Procurar atualização do app</button>
@@ -125,12 +130,9 @@
     try { s = JSON.parse(AndroidApp.sessao()); } catch (e) {}
     logado = !!s.logado;
     $("nomeTecnico").textContent = s.nome || "";
-    $("cartaoDados").hidden = !logado;
     $("btMeu").hidden = true;
     relatoriosAntes = "";
-    $("cartaoRelatorios").hidden = true;
-    mostrarRelatorios();
-    if (logado) mostrarDados();
+    if (logado) { mostrarAndamento(); mostrarRelatorios(); mostrarDados(); }
     mostrarTela(logado ? "telaInicio" : "telaLogin");
   }
 
@@ -143,20 +145,38 @@
     const pronto = !!(d && d.checklist);
     $("btMeu").hidden = !pronto;
     if (pronto && abrirDireto) { abrirDireto = false; AndroidApp.abrirMeuChecklist(); }
-    if (!d) { $("dados").innerHTML = '<div class="vazio">Nenhum dado baixado ainda.</div>'; return; }
+    if (!d) { $("dados").innerHTML = '<div class="data">Nenhum dado baixado ainda.</div>'; return; }
     if (d.nome) $("nomeTecnico").textContent = d.nome;
-    const grupos = [];
-    const grupo = (titulo, linhas) => { if (linhas.length) grupos.push(`<div class="grupo"><b>${esc(titulo)}</b>${linhas.map(l => `<div>${esc(l)}</div>`).join("")}</div>`); };
-    const pops = d.pops || {};
-    [["movel", "POPs Móvel"], ["fixa", "POPs Fixa"], ["colocation", "POPs Colocation"], ["radio", "POPs Via Rádio"]].forEach(([k, t]) => {
-      const l = pops[k] || []; grupo(`${t} (${l.length})`, l);
-    });
-    const equip = e => e ? [[e.modelo, e.placa, e.ano].filter(Boolean).join(" · ")].filter(Boolean) : [];
-    grupo("Veículo", equip(d.veiculo));
-    grupo("Reboque", equip(d.reboque));
-    grupo("Geradores", (d.geradores || []).map(g => [g.marca, g.modelo].filter(Boolean).join(" ")).filter(Boolean));
-    $("dados").innerHTML = `<div class="data">Publicado em ${esc(dataBr(d.publicado_em))}</div>` + grupos.join("");
+    const total = Object.values(d.pops || {}).reduce((n, l) => n + l.length, 0);
+    $("dados").innerHTML = `<div class="data">Seus dados: ${total} POP${total === 1 ? "" : "s"}, publicados em ${esc(dataBr(d.publicado_em))}</div>`;
   }
+
+  // ---------- checklists começados e ainda sem relatório (o rascunho fica no próprio navegador do app) ----------
+  function mostrarAndamento(){
+    const itens = [];
+    try {
+      const rotulos = JSON.parse(localStorage.getItem("s:chk_rotulos") || "{}");
+      Object.keys(rotulos).forEach(chave => {
+        const s = JSON.parse(localStorage.getItem("s:" + chave) || "null");
+        if (!s || s.exportado) return;
+        const respondeu = Object.values(s.itens || {}).some(d => d && (d.status || d.foto || d.nota || d.valor));
+        if (!respondeu && !String(s.obs || "").trim() && !(s.problemasAdicionais || {}).tem) return;
+        const r = s.resumo || {};
+        itens.push({ ...rotulos[chave], id: r.id || "", em: r.em || 0, faltam: r.faltam });
+      });
+    } catch (e) {}
+    itens.sort((a, b) => b.em - a.em);
+    $("andamento").innerHTML = itens.map((i, n) => {
+      const st = typeof i.faltam !== "number" ? "Em aberto"
+        : i.faltam === 0 ? "Completo. Falta gerar o relatório." : i.faltam === 1 ? "Em aberto · falta 1 item" : `Em aberto · faltam ${i.faltam} itens`;
+      return `<button type="button" class="grupo em-aberto" data-abrir="${n}"><span><b>${esc(i.rotulo)}${i.id ? " · " + esc(i.id) : ""}</b><span class="st">${st}</span></span><span aria-hidden="true">›</span></button>`;
+    }).join("") || '<div class="vazio">Nenhum checklist começado.</div>';
+    document.querySelectorAll("[data-abrir]").forEach(b => b.addEventListener("click", () => {
+      localStorage.setItem("s:chk_visor_doc", itens[+b.dataset.abrir].doc);      // o menu abre direto neste checklist
+      AndroidApp.abrirMeuChecklist();
+    }));
+  }
+
   // ---------- relatórios enviados ----------
   const SITUACAO = {
     enviado: "✔ Enviado. Aguardando o Kevin baixar.", recebido: "📥 Recebido. Aguardando a aprovação do Kevin.",
@@ -170,9 +190,8 @@
     if (texto === relatoriosAntes) return;
     relatoriosAntes = texto;
     const lista = JSON.parse(texto);
-    $("cartaoRelatorios").hidden = !lista.length;
     $("btEnviar").hidden = !lista.some(i => i.situacao === "fila");
-    $("relatorios").innerHTML = lista.map((i, n) => {
+    $("relatorios").innerHTML = !lista.length ? '<div class="vazio">Nenhum relatório enviado ainda.</div>' : lista.slice(0, 10).map((i, n) => {
       const st = i.situacao === "fila"
         ? (i.erro ? "⏳ Na fila: " + i.erro : i.enviadas ? `⬆ Enviando ${i.enviadas} de ${i.partes}` : "⏳ Na fila, esperando o Wi-Fi")
         : (SITUACAO[i.situacao] || i.situacao) + (i.motivo || "");
