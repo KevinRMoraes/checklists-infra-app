@@ -353,6 +353,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun aoSincronizar(r: JSONObject) {
+        if (r.optString("situacao") == "ok" && acesso.temNaFila()) EnvioWorker.agendar(applicationContext, agora = false)
         if (web.url != URL_MEU) {
             web.evaluateJavascript("window.respostaSincronia && respostaSincronia($r)", null)
             return
@@ -364,6 +365,28 @@ class MainActivity : ComponentActivity() {
             if (preenchendo != "0" || web.url != URL_MEU) return@evaluateJavascript
             if (semLogin) web.loadUrl(URL_INICIO) else { aviso("Seus dados foram atualizados ✔"); web.reload() }
         }
+    }
+
+    /** Guarda a cópia em Downloads e põe na fila do GitHub. false = não deu; segue pelo caminho antigo. */
+    private fun entregarRelatorio(nome: String, pdf: ByteArray): Boolean {
+        try {
+            val copia = salvarEmDownloads(nome, "application/pdf", pdf)?.toString() ?: ""
+            acesso.enfileirar(pdf, nome, copia)
+        } catch (e: Throwable) {                 // inclui falta de memória com PDF muito grande
+            return false
+        }
+        EnvioWorker.agendar(applicationContext, agora = false)
+        runOnUiThread {
+            if (isFinishing) return@runOnUiThread
+            AlertDialog.Builder(this)
+                .setTitle("Relatório pronto ✔")
+                .setMessage("\"$nome\" está na fila e vai sozinho quando o celular estiver no Wi-Fi.\n\n" +
+                    "Quer enviar agora, usando os dados móveis se precisar?\n\nAcompanhe em Conta › Meus relatórios.")
+                .setPositiveButton("Enviar agora") { _, _ -> EnvioWorker.agendar(applicationContext, agora = true) }
+                .setNegativeButton("Esperar o Wi-Fi", null)
+                .show()
+        }
+        return true
     }
 
     // ---------- câmera e seletor de arquivo ----------
@@ -480,6 +503,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun salvarArquivo(nome: String, mime: String, base64: String) {
             val dados = Base64.decode(base64, Base64.DEFAULT)
+            if (mime == "application/pdf" && acesso.podeEnviar() && entregarRelatorio(nome, dados)) return
             runOnUiThread {
                 try {
                     salvarEmDownloads(nome, mime, dados)
@@ -492,6 +516,32 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     aviso("Não consegui salvar: ${e.message}")
                 }
+            }
+        }
+
+        /** Relatórios do técnico e a situação de cada um (lista JSON). */
+        @JavascriptInterface
+        fun relatorios(): String = try { acesso.relatorios() } catch (e: Exception) { "[]" }
+
+        @JavascriptInterface
+        fun enviarRelatorios() {
+            EnvioWorker.agendar(applicationContext, agora = true)
+            this@MainActivity.aviso("Enviando… pode continuar usando o app.")
+        }
+
+        /** Plano B: manda a cópia que está em Downloads por outro aplicativo. */
+        @JavascriptInterface
+        fun compartilharCopia(copia: String) = runOnUiThread {
+            try {
+                val uri = Uri.parse(copia)
+                require(uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY)
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }, "Enviar relatório"))
+            } catch (e: Exception) {
+                aviso("Não achei a cópia em Downloads. Gere o relatório de novo.")
             }
         }
 

@@ -76,6 +76,11 @@
     <button type="button" id="btSessao">Sair</button>
   </div>
   <button type="button" class="botao botao--abrir" id="btMeu" style="margin:0 0 14px" hidden>▶ Abrir meus checklists</button>
+  <div class="cartao" id="cartaoRelatorios" hidden>
+    <div class="rotulo">Meus relatórios</div>
+    <div id="relatorios"></div>
+    <button type="button" class="botao botao--abrir" id="btEnviar" hidden>Enviar agora</button>
+  </div>
   <div class="cartao" id="cartaoDados" hidden>
     <div class="rotulo">Meus dados</div>
     <div id="dados"></div>
@@ -122,6 +127,9 @@
     $("nomeTecnico").textContent = s.nome || "";
     $("cartaoDados").hidden = !logado;
     $("btMeu").hidden = true;
+    relatoriosAntes = "";
+    $("cartaoRelatorios").hidden = true;
+    mostrarRelatorios();
     if (logado) mostrarDados();
     mostrarTela(logado ? "telaInicio" : "telaLogin");
   }
@@ -149,6 +157,33 @@
     grupo("Geradores", (d.geradores || []).map(g => [g.marca, g.modelo].filter(Boolean).join(" ")).filter(Boolean));
     $("dados").innerHTML = `<div class="data">Publicado em ${esc(dataBr(d.publicado_em))}</div>` + grupos.join("");
   }
+  // ---------- relatórios enviados ----------
+  const SITUACAO = {
+    enviado: "✔ Enviado. Aguardando o Kevin baixar.", recebido: "📥 Recebido. Aguardando a aprovação do Kevin.",
+    aprovado: "✅ Aprovado", recusado: "↩️ Recusado: ", corrompido: "⚠️ Chegou com defeito: "
+  };
+  let relatoriosAntes = "";
+  function mostrarRelatorios(){
+    if (!logado) return;
+    let texto = "[]";
+    try { texto = AndroidApp.relatorios(); } catch (e) {}
+    if (texto === relatoriosAntes) return;
+    relatoriosAntes = texto;
+    const lista = JSON.parse(texto);
+    $("cartaoRelatorios").hidden = !lista.length;
+    $("btEnviar").hidden = !lista.some(i => i.situacao === "fila");
+    $("relatorios").innerHTML = lista.map((i, n) => {
+      const st = i.situacao === "fila"
+        ? (i.erro ? "⏳ Na fila: " + i.erro : i.enviadas ? `⬆ Enviando ${i.enviadas} de ${i.partes}` : "⏳ Na fila, esperando o Wi-Fi")
+        : (SITUACAO[i.situacao] || i.situacao) + (i.motivo || "");
+      const planoB = i.copia && i.situacao === "fila" ? `<button type="button" class="verificar" style="margin:0;padding:6px 0" data-copia="${n}">Enviar por outro aplicativo</button>` : "";
+      return `<div class="grupo"><b>${esc(i.nome)}</b><div>${esc(st)}</div><div class="data">${esc(dataBr(i.criado))}</div>${planoB}</div>`;
+    }).join("");
+    document.querySelectorAll("[data-copia]").forEach(b => b.addEventListener("click", () => AndroidApp.compartilharCopia(lista[+b.dataset.copia].copia)));
+  }
+  $("btEnviar").addEventListener("click", () => AndroidApp.enviarRelatorios());
+  setInterval(() => { if (telaAtual === "telaInicio" && !document.hidden) mostrarRelatorios(); }, 3000);
+
   function sincronizar(){
     $("btSync").disabled = true;
     $("avisoSync").textContent = "Atualizando…";
@@ -168,7 +203,7 @@
       const e = $("telaLogin").querySelector(".erro");
       if (!logado) { e.textContent = "O seu acesso foi renovado. Entre com a nova senha padrão."; e.hidden = false; }
       else sincronizar();                                        // entrou enquanto a conferência anterior terminava
-    } else if (logado) mostrarDados();
+    } else if (logado) { mostrarDados(); mostrarRelatorios(); }
   };
   $("btMeu").addEventListener("click", () => AndroidApp.abrirMeuChecklist());
   $("btSync").addEventListener("click", sincronizar);

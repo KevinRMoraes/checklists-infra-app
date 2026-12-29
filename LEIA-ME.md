@@ -49,6 +49,7 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 | `app/src/main/java/.../Acesso.kt` | login por técnico: 1º uso, senha pessoal, sessão, limite de tentativas |
 | `app/src/main/java/.../Cofre.kt` | criptografia do login (mesmo formato do `app_acessos.py` do gestao-infra) |
 | `app/src/main/java/.../Nuvem.kt` | baixa os arquivos do repositório de dados |
+| `app/src/main/java/.../Envio.kt` e `EnvioWorker.kt` | fila de relatórios e envio em segundo plano (mesmo formato do `app_entrada.py`) |
 | `app/src/main/assets/acessos.json` | lista inicial de logins (só o de teste); depois vale a baixada. Não contém senhas |
 | `.github/workflows/gerar-chave.yml` | gera a chave de assinatura (uma vez) |
 | `.github/workflows/gerar-apk.yml` | compila e assina o APK a cada alteração |
@@ -64,4 +65,10 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 - **Checklist na abertura:** com o técnico logado, o app abre direto nos checklists dele. As perguntas também vêm criptografadas do repositório de dados: mudança em pergunta chega sem versão nova do app. O .html pelo WhatsApp deixou de ser aceito na 1.0.10.
 - **Nunca** escreva senhas neste repositório: ele é público.
 
-**Próximo item da fase 2:** enviar o relatório pelo GitHub.
+## Envio dos relatórios
+
+- Ao gerar o PDF, o app guarda uma cópia em Downloads e põe o relatório numa fila, criptografado de modo que só o Gestão Infra abre.
+- A fila sai sozinha no **Wi-Fi**, mesmo com o app fechado, ou na hora com **Enviar agora**. Se a conexão cair, continua de onde parou.
+- A situação aparece em **Conta › Meus relatórios**: na fila, enviado, recebido, aprovado ou recusado (com o motivo).
+- O destino é o repositório privado `checklists-infra-entrada`. O endereço e o token chegam ao app dentro dos dados criptografados do técnico; **nunca** ficam aqui.
+- Enquanto o Gestão Infra não publicar o token, o app oferece o WhatsApp, como antes.

@@ -8,6 +8,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -150,6 +152,53 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         return Montador.montar(JSONObject(motor), dados, agora).also { paginaPronta = dia to it }
     }
 
+    // ---------- envio de relatórios (item 4) ----------
+    private val fila by lazy { Envio(File(ctx.filesDir, "fila").apply { mkdirs() }) }
+
+    private fun credencial(): Envio.Credencial? {
+        val d = JSONObject(dados() ?: return null)
+        if (!d.has("envio")) return null
+        val e = d.getJSONObject("envio")
+        return Envio.Credencial(e.getString("repositorio"), e.getLong("release"), e.getString("token"), e.getString("chave_publica"))
+    }
+
+    /** O Gestão Infra já publicou para onde enviar? */
+    fun podeEnviar(): Boolean = try { credencial() != null } catch (e: Exception) { false }
+
+    /** Cifra e põe na fila. `copia`: onde está o PDF em Downloads, para o plano B. */
+    fun enfileirar(pdf: ByteArray, nome: String, copia: String) {
+        val login = sessaoAberta()?.first?.login ?: throw IllegalStateException("sem login")
+        fila.enfileirar(pdf, nome, copia, login, (credencial() ?: throw IllegalStateException("envio não configurado")).chavePublica)
+    }
+
+    fun temNaFila(): Boolean = try { sessaoAberta()?.let { fila.pendentes(it.first.login) > 0 } ?: false } catch (e: Exception) { false }
+
+    /** Envia a fila do técnico logado. Relatório de outro login espera ele entrar de novo. */
+    fun enviarFila(caixa: (Envio.Credencial) -> Envio.Caixa = { CaixaGitHub(it) }) {
+        val (r, chave) = sessaoAberta() ?: return
+        if (fila.pendentes(r.login) == 0) return
+        val c = credencial() ?: return
+        fila.enviarTudo(r.login, caixa(c)) { texto ->
+            Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(chave, "HmacSHA256")); doFinal(texto.toByteArray(Charsets.UTF_8)) }
+                .joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    /** Relatórios para a tela: a situação daqui (fila, enviado) mais a que o Gestão Infra devolveu. Lista JSON. */
+    fun relatorios(): String {
+        val login = sessaoAberta()?.first?.login ?: return "[]"
+        val d = dados()?.let { JSONObject(it) }
+        val retornos = if (d != null && d.has("retornos")) d.getJSONObject("retornos") else JSONObject()
+        return fila.lista(login).joinToString(",", "[", "]") { i ->
+            val id = i.getString("id")
+            if (retornos.has(id)) {
+                val r = retornos.getJSONObject(id)
+                i.put("situacao", r.getString("situacao")).put("motivo", r.getString("motivo"))
+            }
+            i.toString()
+        }
+    }
+
     /** O que a tela inicial precisa (sem as chaves e sem os textos dos checklists). */
     fun resumo(): String? {
         val d = JSONObject(dados() ?: return null)
@@ -157,6 +206,8 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         d.put("checklist", id != null && arquivoMotor(id).exists())
         d.remove("motor")
         d.remove("trocas")
+        d.remove("envio")
+        d.remove("retornos")
         return d.toString()
     }
 
