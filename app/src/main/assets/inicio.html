@@ -77,6 +77,7 @@
     <div><div class="rotulo">Técnico</div><div class="nome" id="nomeTecnico"></div></div>
     <button type="button" id="btSessao"></button>
   </div>
+  <button type="button" class="botao botao--abrir" id="btMeu" style="margin:0 0 14px" hidden>▶ Abrir meus checklists</button>
   <div class="cartao" id="cartaoDados" hidden>
     <div class="rotulo">Meus dados</div>
     <div id="dados"></div>
@@ -84,7 +85,7 @@
     <button type="button" class="botao botao--importar" id="btSync">Atualizar dados</button>
   </div>
   <div class="cartao">
-    <div class="rotulo">Checklist carregado</div>
+    <div class="rotulo" id="rotuloCarregado">Checklist carregado</div>
     <div id="info"></div>
     <button type="button" class="botao botao--abrir" id="btAbrir">▶ Abrir checklist</button>
     <button type="button" class="botao botao--importar" id="btImportar">📂 Carregar checklist novo</button>
@@ -152,15 +153,21 @@
     $("nomeTecnico").textContent = logado ? s.nome : "Sem login";
     $("btSessao").textContent = logado ? "Sair" : "Entrar";
     $("cartaoDados").hidden = !logado;
+    $("btMeu").hidden = true;
+    $("rotuloCarregado").textContent = logado ? "Plano B: checklist recebido pelo WhatsApp" : "Checklist carregado";
     if (logado) mostrarDados();
     mostrarTela(logado || localStorage.getItem("app_sem_login") === "1" ? "telaInicio" : "telaLogin");
   }
 
   // ---------- dados do técnico (baixados e descriptografados pelo app) ----------
   function dataBr(iso){ const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d)/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : "data desconhecida"; }
+  let abrirDireto = !/[?&]conta=1/.test(location.search);        // na abertura, vai direto para o checklist do técnico
   function mostrarDados(){
     let d = null;
     try { d = JSON.parse(AndroidApp.dadosTecnico() || "null"); } catch (e) {}
+    const pronto = !!(d && d.checklist);
+    $("btMeu").hidden = !pronto;
+    if (pronto && abrirDireto) { abrirDireto = false; AndroidApp.abrirMeuChecklist(); }
     if (!d) { $("dados").innerHTML = '<div class="vazio">Nenhum dado baixado ainda.</div>'; return; }
     if (d.nome) $("nomeTecnico").textContent = d.nome;
     const grupos = [];
@@ -196,6 +203,7 @@
       else sincronizar();                                        // entrou enquanto a conferência anterior terminava
     } else if (logado) mostrarDados();
   };
+  $("btMeu").addEventListener("click", () => AndroidApp.abrirMeuChecklist());
   $("btSync").addEventListener("click", sincronizar);
 
   window.respostaLogin = function (r) {                          // chamado pelo app
@@ -209,6 +217,7 @@
       mostrarTela("telaTroca");
       $("nomeTroca").textContent = r.nome;
     } else {
+      abrirDireto = true;
       localStorage.removeItem("app_sem_login");
       abrirTelaCerta();
       sincronizar();

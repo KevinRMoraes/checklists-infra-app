@@ -61,6 +61,7 @@ App que roda os checklists do Gestão Infra no celular do técnico, com tudo o q
 - **5 senhas erradas** seguidas bloqueiam por 1 minuto.
 - **Reset:** no Gestão Infra, Cadastro de Técnicos → Acesso ao app → Resetar senha. O app volta a pedir a senha padrão.
 - **Dados do técnico:** ao abrir, o app baixa os dados do repositório público `checklists-infra-dados`, sempre criptografados, e guarda para usar sem sinal. Quem publica é o Gestão Infra (`app_publicacao.py`).
+- **Checklist na abertura:** com o técnico logado, o app abre direto nos checklists dele. As perguntas também vêm criptografadas do repositório de dados: mudança em pergunta chega sem versão nova do app. O .html pelo WhatsApp continua funcionando como plano B, na tela **Conta**.
 - **Nunca** escreva senhas neste repositório: ele é público.
 
 **Próximos itens da fase 2:** o checklist passa a ficar dentro do app, e o Gestão Infra manda só um arquivo de dados por técnico (`dados_<técnico>.json`).

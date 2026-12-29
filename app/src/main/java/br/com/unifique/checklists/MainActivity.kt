@@ -61,6 +61,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val HOST = "appassets.androidplatform.net"
         private const val URL_INICIO = "https://$HOST/app/inicio.html"
+        private const val URL_CONTA = "$URL_INICIO?conta=1"        // tela inicial sem pular para o checklist
+        private const val URL_MEU = "https://$HOST/dados/meu-checklist.html"   // montado na hora, nunca gravado aberto
+        private const val INTERVALO_SINCRONIA_MS = 10 * 60_000L
         private const val URL_CHECKLIST = "https://$HOST/dados/checklist.html"
         private const val PREFS = "checklist"
         private const val ESTADO_URI_FOTO = "uri_foto"
@@ -80,6 +83,7 @@ class MainActivity : ComponentActivity() {
     private val acesso by lazy { Acesso(applicationContext) }      // login por técnico (fase 2)
     private val conferindoSenha = AtomicBoolean(false)
     private val sincronizando = AtomicBoolean(false)
+    private var ultimaSincronia = 0L
 
     data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
 
@@ -167,6 +171,7 @@ class MainActivity : ComponentActivity() {
                         return WebResourceResponse("application/javascript", "utf-8", assets.open("libs/jspdf.umd.min.js"))
                     } catch (e: Exception) { /* sem a cópia local: busca na internet como antes */ }
                 }
+                if (request.url.toString() == URL_MEU) return meuChecklist()
                 return carregador.shouldInterceptRequest(request.url)
             }
 
@@ -216,12 +221,12 @@ class MainActivity : ComponentActivity() {
                 // Dentro do menu de checklists: o "voltar" do celular fecha o checklist aberto (igual ao "← voltar"
                 // da tela). O rascunho fica salvo.
                 val js = "(function(){var o=document.getElementById('visorOverlay');" +
-                    "if(o&&o.classList.contains('ativo')&&typeof fecharVisor==='function'){fecharVisor();return 1;}return 0;})()"
+                    "if(o&&o.classList.contains('ativo')&&typeof fecharVisor==='function'){fecharVisor();return 1;}" +
+                    "try{if(pilha.length>1){voltar();return 1;}}catch(e){}return 0;})()"
                 web.evaluateJavascript(js) { r ->
                     if (r == "1") return@evaluateJavascript
                     when {
-                        web.canGoBack() -> web.goBack()
-                        web.url?.startsWith(URL_CHECKLIST) == true -> web.loadUrl(URL_INICIO)
+                        web.url == URL_MEU || web.url?.startsWith(URL_CHECKLIST) == true -> web.loadUrl(URL_CONTA)
                         else -> finish()
                     }
                 }
@@ -238,6 +243,12 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         uriFoto?.let { outState.putString(ESTADO_URI_FOTO, it.toString()) }
         web.saveState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // app que ficou dias aberto em segundo plano também recebe POP novo
+        if (System.currentTimeMillis() - ultimaSincronia > INTERVALO_SINCRONIA_MS && web.url == URL_MEU) sincronizar()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -350,6 +361,43 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.start()
+    }
+
+    // ---------- checklist do técnico (fase 2) ----------
+    /** Chamado fora da thread da tela, pelo navegador interno. */
+    private fun meuChecklist(): WebResourceResponse {
+        val pagina = try {
+            acesso.meuChecklist()
+        } catch (e: Exception) {
+            "<!DOCTYPE html><meta charset=\"utf-8\"><script>AndroidApp.aviso('Não consegui montar o checklist. Toque em Atualizar dados.');" +
+                "location.replace('$URL_CONTA');</script>"
+        }
+        return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+            pagina.byteInputStream(Charsets.UTF_8))
+    }
+
+    private fun sincronizar() {
+        if (!sincronizando.compareAndSet(false, true)) return
+        ultimaSincronia = System.currentTimeMillis()
+        Thread {
+            val r = try { acesso.sincronizar() } catch (e: Exception) { JSONObject().put("situacao", "erro_dados") }
+            sincronizando.set(false)
+            runOnUiThread { aoSincronizar(r) }
+        }.start()
+    }
+
+    private fun aoSincronizar(r: JSONObject) {
+        if (web.url != URL_MEU) {
+            web.evaluateJavascript("window.respostaSincronia && respostaSincronia($r)", null)
+            return
+        }
+        val semLogin = r.optString("situacao") == "sem_login"
+        if (!semLogin && !r.optBoolean("mudou")) return
+        // Dados novos com o menu aberto: recarrega. No meio de um checklist, nunca: fica para a próxima abertura.
+        web.evaluateJavascript("document.getElementById('visorOverlay')?.classList.contains('ativo') ? 1 : 0") { preenchendo ->
+            if (preenchendo != "0" || web.url != URL_MEU) return@evaluateJavascript
+            if (semLogin) web.loadUrl(URL_INICIO) else { aviso("Seus dados foram atualizados ✔"); web.reload() }
+        }
     }
 
     // ---------- câmera e seletor de arquivo ----------
@@ -475,18 +523,15 @@ class MainActivity : ComponentActivity() {
 
         /** Baixa acessos e dados em segundo plano; responde por window.respostaSincronia. */
         @JavascriptInterface
-        fun sincronizar() {
-            if (!sincronizando.compareAndSet(false, true)) return
-            Thread {
-                val r = try { acesso.sincronizar() } catch (e: Exception) { JSONObject().put("situacao", "erro_dados") }
-                sincronizando.set(false)
-                runOnUiThread { web.evaluateJavascript("window.respostaSincronia && respostaSincronia($r)", null) }
-            }.start()
-        }
+        fun sincronizar() = runOnUiThread { this@MainActivity.sincronizar() }
+
+        /** Abre o checklist do técnico logado, com os POPs dele. */
+        @JavascriptInterface
+        fun abrirMeuChecklist() = runOnUiThread { web.loadUrl(URL_MEU) }
 
         /** Dados do técnico logado (JSON), ou "" se ainda não baixou. */
         @JavascriptInterface
-        fun dadosTecnico(): String = try { acesso.dados() ?: "" } catch (e: Exception) { "" }
+        fun dadosTecnico(): String = try { acesso.resumo() ?: "" } catch (e: Exception) { "" }
 
         @JavascriptInterface
         fun infoChecklist(): String {
@@ -515,7 +560,7 @@ class MainActivity : ComponentActivity() {
         fun abrirChecklist() = runOnUiThread { web.loadUrl(URL_CHECKLIST) }
 
         @JavascriptInterface
-        fun voltarInicio() = runOnUiThread { web.loadUrl(URL_INICIO) }
+        fun voltarInicio() = runOnUiThread { web.loadUrl(URL_CONTA) }
 
         @JavascriptInterface
         fun aviso(msg: String) = this@MainActivity.aviso(msg)

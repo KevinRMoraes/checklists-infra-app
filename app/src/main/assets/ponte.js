@@ -3,6 +3,8 @@
  * Faz o checklist (o mesmo HTML do Gestão Infra) funcionar dentro do app:
  *   1. sessionStorage -> localStorage: o rascunho sobrevive se o Android fechar o app no meio da vistoria
  *      (no Chrome a aba guardava o sessionStorage; no app ele sumiria junto com o processo).
+ *      As chaves ganham o prefixo "s:": o checklist, ao abrir, apaga do localStorage tudo que se chama
+ *      "checklist_..._draft_" (limpeza de rascunhos antigos do Chrome) e apagaria o rascunho em andamento.
  *   2. Download (jsPDF doc.save, links com download=) -> salva o arquivo em Downloads pelo app.
  *   3. navigator.share (enviar o PDF pelo WhatsApp) -> folha de compartilhar do Android.
  * A ponte nativa é o objeto `AndroidApp` (MainActivity.Ponte).
@@ -19,8 +21,23 @@
 
   // ---------- 1. rascunho persistente ----------
   try {
-    var ls = window.localStorage;
-    Object.defineProperty(window, "sessionStorage", { configurable: true, get: function () { return ls; } });
+    var ls = window.localStorage, PRE = "s:";
+    var minhas = function () { return Object.keys(ls).filter(function (k) { return k.indexOf(PRE) === 0; }); };
+    Object.keys(ls).forEach(function (k) {            // rascunho gravado por versões até a 1.0.8, sem prefixo
+      if (/^(checklist_|chk_)/.test(k)) {
+        if (ls.getItem(PRE + k) === null) ls.setItem(PRE + k, ls.getItem(k));
+        ls.removeItem(k);
+      }
+    });
+    var sessao = {
+      getItem: function (k) { return ls.getItem(PRE + k); },
+      setItem: function (k, v) { ls.setItem(PRE + k, v); },
+      removeItem: function (k) { ls.removeItem(PRE + k); },
+      clear: function () { minhas().forEach(function (k) { ls.removeItem(k); }); },
+      key: function (i) { var k = minhas()[i]; return k === undefined ? null : k.slice(PRE.length); },
+      get length() { return minhas().length; }
+    };
+    Object.defineProperty(window, "sessionStorage", { configurable: true, get: function () { return sessao; } });
   } catch (e) { /* segue com o sessionStorage normal */ }
 
   // ---------- utilidades ----------

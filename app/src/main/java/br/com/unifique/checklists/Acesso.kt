@@ -7,6 +7,7 @@ import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.time.LocalDateTime
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -77,25 +78,86 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         val novos = lerRegistros(texto)             // inválido: lança erro e nada muda
         gravar(arquivoAcessos, texto)
         registros = novos
+        paginaPronta = null
         val validos = novos.map { arquivoDados(it).name }
         ctx.filesDir.listFiles()?.filter { it.name.startsWith("dados_") && it.name !in validos }?.forEach { it.delete() }
     }
 
-    /** {situacao}: ok | sem_internet | sem_dados | erro_dados | sem_login. Chamar fora da thread da tela. */
+    /** {situacao, mudou}: ok | sem_internet | sem_dados | erro_dados | sem_login. Chamar fora da thread da tela. */
     fun sincronizar(): JSONObject {
         fun r(s: String) = JSONObject().put("situacao", s)
         val online = atualizarAcessos()
-        val dono = synchronized(this) { sessaoAberta() }?.first ?: return r("sem_login")
+        val (dono, chaveDono) = synchronized(this) { sessaoAberta() } ?: return r("sem_login")
         if (!online) return r("sem_internet")
         val texto = try { baixar("d/${dono.emissao}.json") } catch (e: Exception) { return r("sem_internet") }
             ?: return r("sem_dados")
+        val motorNovo = try { baixarMotor(texto, dono, chaveDono) } catch (e: Exception) { return r("sem_internet") }
         return synchronized(this) {
             val (reg, chave) = sessaoAberta() ?: return r("sem_login")
             if (reg.emissao != dono.emissao) return r("sem_login")        // trocou de técnico no meio
-            if (abrirDados(texto, reg, chave) == null) return r("erro_dados")   // não troca dado bom por ruim
-            gravar(arquivoDados(reg), texto)
-            r("ok")
+            val novos = abrirDados(texto, reg, chave) ?: return r("erro_dados")   // não troca dado bom por ruim
+            if (motorNovo != null && !guardarMotor(JSONObject(novos), motorNovo)) return r("erro_dados")
+            val mudou = !arquivoDados(reg).exists() || arquivoDados(reg).readText() != texto
+            if (mudou) {
+                gravar(arquivoDados(reg), texto)
+                paginaPronta = null
+            }
+            idMotor(JSONObject(novos))?.let { id ->                      // só depois de gravar os dados que usam o novo
+                ctx.filesDir.listFiles()?.filter { it.name.startsWith("motor_") && it.name != "motor_$id.json" }?.forEach { it.delete() }
+            }
+            r("ok").put("mudou", mudou)
         }
+    }
+
+    // ---------- motor dos checklists ----------
+    private var paginaPronta: Pair<String, String>? = null               // dia de montagem + documento
+
+    private fun idMotor(dados: JSONObject): String? =
+        if (dados.has("motor")) dados.getJSONObject("motor").getString("id").takeIf { it.matches(Regex("[0-9a-f]{16}")) } else null
+
+    private fun arquivoMotor(id: String) = File(ctx.filesDir, "motor_$id.json")
+
+    private fun abrirMotor(texto: String, dados: JSONObject): String? {
+        val m = dados.getJSONObject("motor")
+        val j = JSONObject(texto)
+        if (j.getInt("versao") != 1) return null
+        return Cofre.abrirDados(Base64.decode(m.getString("chave"), Base64.NO_WRAP), j.getString("iv"), j.getString("dados"),
+            Cofre.contexto("motor", m.getString("id"), "1"))
+    }
+
+    private fun guardarMotor(dados: JSONObject, texto: String): Boolean {
+        val id = idMotor(dados) ?: return false
+        if (try { abrirMotor(texto, dados) } catch (e: Exception) { null } == null) return false
+        gravar(arquivoMotor(id), texto)
+        return true
+    }
+
+    /** Baixa o motor se os dados pedirem um que ainda não está no celular. null = não precisa. */
+    private fun baixarMotor(textoDados: String, r: Registro, chave: ByteArray): String? {
+        val id = idMotor(JSONObject(abrirDados(textoDados, r, chave) ?: return null)) ?: return null
+        if (arquivoMotor(id).exists()) return null
+        return baixar("m/$id.json") ?: throw IOException("motor ainda não chegou")
+    }
+
+    /** Documento de checklists do técnico logado, pronto para abrir. Erro se ainda não baixou. */
+    @Synchronized
+    fun meuChecklist(agora: LocalDateTime = LocalDateTime.now()): String {
+        val dia = agora.toLocalDate().toString()
+        val dados = JSONObject(dados() ?: throw IllegalStateException("sem dados"))
+        paginaPronta?.let { (d, pagina) -> if (d == dia) return pagina }
+        val id = idMotor(dados) ?: throw IllegalStateException("sem checklist publicado")
+        val motor = abrirMotor(arquivoMotor(id).readText(), dados) ?: throw IllegalStateException("checklist ilegível")
+        return Montador.montar(JSONObject(motor), dados, agora).also { paginaPronta = dia to it }
+    }
+
+    /** O que a tela inicial precisa (sem as chaves e sem os textos dos checklists). */
+    fun resumo(): String? {
+        val d = JSONObject(dados() ?: return null)
+        val id = idMotor(d)
+        d.put("checklist", id != null && arquivoMotor(id).exists())
+        d.remove("motor")
+        d.remove("trocas")
+        return d.toString()
     }
 
     /** Dados do técnico logado, descriptografados, ou null se ainda não baixou. */
@@ -170,6 +232,7 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
     @Synchronized
     fun sair() {
         pendente = null
+        paginaPronta = null
         prefs.edit().remove("sessao").commit()
     }
 
@@ -219,6 +282,7 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
             .put("iv", Base64.encodeToString(cifra.iv, Base64.NO_WRAP))
             .put("chave", Base64.encodeToString(dado, Base64.NO_WRAP))
         prefs.edit().putString("sessao", json.toString()).commit()
+        paginaPronta = null
         zerarErros()
     }
 
