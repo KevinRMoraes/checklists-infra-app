@@ -37,3 +37,26 @@ class EnvioWorker(ctx: Context, parametros: WorkerParameters) : Worker(ctx, para
         }
     }
 }
+
+/** Vídeos: só no Wi-Fi, sempre. O Android interrompe trabalhos longos; continua da parte em que estava. */
+class VideoWorker(ctx: Context, parametros: WorkerParameters) : Worker(ctx, parametros) {
+
+    override fun doWork(): Result = try {
+        Acesso(applicationContext).enviarVideos(parar = { isStopped })
+        Result.success()
+    } catch (e: IOException) {
+        Result.retry()
+    } catch (e: Exception) {
+        Result.failure()
+    }
+
+    companion object {
+        fun agendar(ctx: Context) {
+            val pedido = OneTimeWorkRequestBuilder<VideoWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("enviar_videos", ExistingWorkPolicy.REPLACE, pedido)
+        }
+    }
+}

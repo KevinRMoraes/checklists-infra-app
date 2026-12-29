@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -165,11 +166,36 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
     /** O Gestão Infra já publicou para onde enviar? */
     fun podeEnviar(): Boolean = try { credencial() != null } catch (e: Exception) { false }
 
-    /** Cifra e põe na fila. `copia`: onde está o PDF em Downloads, para o plano B. */
-    fun enfileirar(pdf: ByteArray, nome: String, copia: String) {
+    /** Cifra e põe na fila. `copia`: onde está o PDF em Downloads, para o plano B. `pedidos`: vídeos do relatório. Devolve quantos vídeos vão. */
+    fun enfileirar(pdf: ByteArray, nome: String, copia: String, pedidos: JSONArray = JSONArray()): Int {
         val login = sessaoAberta()?.first?.login ?: throw IllegalStateException("sem login")
-        fila.enfileirar(pdf, nome, copia, login, (credencial() ?: throw IllegalStateException("envio não configurado")).chavePublica)
+        val publica = (credencial() ?: throw IllegalStateException("envio não configurado")).chavePublica
+        val aceitos = videos.porNaFila(login, pedidos)
+        fila.enfileirar(pdf, nome, copia, login, publica, aceitos)
+        return aceitos.length()
     }
+
+    // ---------- vídeos (Videos.kt) ----------
+    val videos by lazy { Videos(File(ctx.filesDir, "videos").apply { mkdirs() }) }
+
+    /** null = sem login ou já tem o máximo neste relatório. */
+    fun novoVideo(rascunho: String, chave: String): String? = sessaoAberta()?.let { videos.novo(it.first.login, rascunho, chave) }
+
+    fun listaVideos(rascunho: String): String = (sessaoAberta()?.let { videos.lista(it.first.login, rascunho) } ?: emptyList())
+        .joinToString(",", "[", "]") { it.remove("chave_video"); it.toString() }
+
+    fun temVideoNaFila(): Boolean = try { sessaoAberta()?.let { videos.pendentes(it.first.login) > 0 } ?: false } catch (e: Exception) { false }
+
+    fun enviarVideos(parar: () -> Boolean, caixa: (Envio.Credencial) -> Envio.Caixa = { CaixaGitHub(it) }) {
+        val (r, chave) = sessaoAberta() ?: return
+        if (videos.pendentes(r.login) == 0) return
+        val c = credencial() ?: return
+        videos.enviarTudo(r.login, c.chavePublica, caixa(c), parar) { assinar(chave, it) }
+    }
+
+    private fun assinar(chave: ByteArray, texto: String) =
+        Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(chave, "HmacSHA256")); doFinal(texto.toByteArray(Charsets.UTF_8)) }
+            .joinToString("") { "%02x".format(it) }
 
     fun temNaFila(): Boolean = try { sessaoAberta()?.let { fila.pendentes(it.first.login) > 0 } ?: false } catch (e: Exception) { false }
 
@@ -178,10 +204,7 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         val (r, chave) = sessaoAberta() ?: return
         if (fila.pendentes(r.login) == 0) return
         val c = credencial() ?: return
-        fila.enviarTudo(r.login, caixa(c)) { texto ->
-            Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(chave, "HmacSHA256")); doFinal(texto.toByteArray(Charsets.UTF_8)) }
-                .joinToString("") { "%02x".format(it) }
-        }
+        fila.enviarTudo(r.login, caixa(c)) { assinar(chave, it) }
     }
 
     /** Relatórios para a tela: a situação daqui (fila, enviado) mais a que o Gestão Infra devolveu. Lista JSON. */
@@ -194,6 +217,11 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
             if (retornos.has(id)) {
                 val r = retornos.getJSONObject(id)
                 i.put("situacao", r.getString("situacao")).put("motivo", r.getString("motivo"))
+            }
+            if (i.has("videos")) {
+                val v = i.getJSONArray("videos")
+                val ids = (0 until v.length()).map { n -> v.getJSONObject(n).getString("id") }
+                i.put("videos", ids.size).put("videos_enviados", videos.enviados(ids))
             }
             i.toString()
         }

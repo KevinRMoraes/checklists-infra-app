@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -34,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -80,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private val conferindoSenha = AtomicBoolean(false)
     private val sincronizando = AtomicBoolean(false)
     private var ultimaSincronia = 0L
+    @Volatile private var videosDoRelatorio = "[]"         // vídeos do PDF que está para ser salvo
 
     data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
 
@@ -97,6 +100,12 @@ class MainActivity : ComponentActivity() {
     private val escolherArquivo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         entregarArquivo(uri)
     }
+    /** Câmera do celular em modo vídeo, já com o limite de 1 minuto. */
+    private val gravarVideo = registerForActivityResult(object : ActivityResultContracts.CaptureVideo() {
+        override fun createIntent(context: Context, input: Uri): Intent = super.createIntent(context, input)
+            .putExtra(MediaStore.EXTRA_DURATION_LIMIT, Videos.MAXIMO_SEGUNDOS)
+            .putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1)
+    }) { ok -> videoGravado(ok) }
     private val pedirGps = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val ok = r.values.any { it }
         geoPendente?.let { (origem, cb) -> cb.invoke(origem, ok, false) }
@@ -226,6 +235,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) conferirAtualizacao(Motivo.ABERTURA)       // antes de carregar qualquer tela
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(URL_INICIO)
+        Thread { try { acesso.videos.limpar() } catch (e: Exception) { } }.start()
+        prepararVideos()                                   // o que ficou pela metade quando o app foi fechado
         File(filesDir, "publico").deleteRecursively()      // .html que vinha pelo WhatsApp (até a 1.0.9)
     }
 
@@ -378,6 +389,7 @@ class MainActivity : ComponentActivity() {
 
     private fun aoSincronizar(r: JSONObject) {
         if (r.optString("situacao") == "ok" && acesso.temNaFila()) EnvioWorker.agendar(applicationContext, agora = false)
+        if (r.optString("situacao") == "ok" && acesso.temVideoNaFila()) VideoWorker.agendar(applicationContext)
         if (web.url != URL_MEU) {
             web.evaluateJavascript("window.respostaSincronia && respostaSincronia($r)", null)
             return
@@ -393,19 +405,24 @@ class MainActivity : ComponentActivity() {
 
     /** Guarda a cópia em Downloads e põe na fila do GitHub. false = não deu; segue pelo caminho antigo. */
     private fun entregarRelatorio(nome: String, pdf: ByteArray): Boolean {
+        val nVideos: Int
         try {
             val copia = salvarEmDownloads(nome, "application/pdf", pdf)?.toString() ?: ""
-            acesso.enfileirar(pdf, nome, copia)
+            nVideos = acesso.enfileirar(pdf, nome, copia, JSONArray(videosDoRelatorio))
+            videosDoRelatorio = "[]"
         } catch (e: Throwable) {                 // inclui falta de memória com PDF muito grande
             return false
         }
         EnvioWorker.agendar(applicationContext, agora = false)
+        if (nVideos > 0) VideoWorker.agendar(applicationContext)
         runOnUiThread {
             if (isFinishing) return@runOnUiThread
             AlertDialog.Builder(this)
                 .setTitle("Relatório pronto ✔")
                 .setMessage("\"$nome\" está na fila e vai sozinho quando o celular estiver no Wi-Fi.\n\n" +
-                    "Quer enviar agora, usando os dados móveis se precisar?\n\nAcompanhe em Conta › Enviados recentemente.")
+                    "Quer enviar agora, usando os dados móveis se precisar?\n\n" +
+                    (if (nVideos > 0) "🎥 ${if (nVideos == 1) "O vídeo vai" else "Os $nVideos vídeos vão"} em seguida, só no Wi-Fi.\n\n" else "") +
+                    "Acompanhe em Conta › Enviados recentemente.")
                 .setPositiveButton("Enviar agora") { _, _ -> EnvioWorker.agendar(applicationContext, agora = true) }
                 .setNegativeButton("Esperar o Wi-Fi", null)
                 .show()
@@ -422,6 +439,33 @@ class MainActivity : ComponentActivity() {
         val uri = FileProvider.getUriForFile(this, "$packageName.arquivos", arquivo)
         uriFoto = uri
         tirarFoto.launch(uri)
+    }
+
+    // ---------- vídeo ----------
+    private fun abrirCameraDeVideo(rascunho: String, chave: String) {
+        val id = acesso.novoVideo(rascunho, chave)
+            ?: return aviso("Este relatório já tem ${Videos.MAXIMO_POR_RELATORIO} vídeos, o máximo permitido.")
+        try {
+            gravarVideo.launch(FileProvider.getUriForFile(this, "$packageName.arquivos", acesso.videos.bruto(id)))
+        } catch (e: Exception) {
+            acesso.videos.remover(id)
+            aviso("Não consegui abrir a câmera de vídeo: ${e.message}")
+        }
+    }
+
+    /** Volta da câmera. O Android pode ter fechado e reaberto o app nesse meio-tempo: o vídeo da vez está guardado em disco. */
+    private fun videoGravado(ok: Boolean) {
+        val id = acesso.videos.gravando() ?: return
+        val bruto = acesso.videos.bruto(id)
+        if (!ok || bruto.length() == 0L) return acesso.videos.remover(id)
+        val segundos = Preparador.segundos(bruto)
+        if (segundos > Videos.MAXIMO_SEGUNDOS + 1) aviso("O vídeo passou de 1 minuto: só o primeiro minuto será enviado.")
+        acesso.videos.gravou(id, segundos.coerceIn(1, Videos.MAXIMO_SEGUNDOS))
+        prepararVideos()
+    }
+
+    private fun prepararVideos() = Preparador.continuar(applicationContext, acesso.videos) {
+        if (acesso.temVideoNaFila()) VideoWorker.agendar(applicationContext)
     }
 
     private fun abrirSeletor(tipos: List<String>) {
@@ -546,6 +590,35 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        // ---------- vídeos dos checklists (o botão 🎥 só aparece se podeVideo() disser que sim) ----------
+        @JavascriptInterface
+        fun podeVideo(): Boolean = acesso.podeEnviar()
+
+        @JavascriptInterface
+        fun gravarVideo(rascunho: String, chave: String) = runOnUiThread { abrirCameraDeVideo(rascunho.take(40), chave.take(400)) }
+
+        /** [{id, chave, segundos, estado, erro}] dos vídeos deste rascunho. */
+        @JavascriptInterface
+        fun videos(rascunho: String): String = try { acesso.listaVideos(rascunho) } catch (e: Exception) { "[]" }
+
+        @JavascriptInterface
+        fun removerVideo(id: String) = acesso.videos.soltar(id)
+
+        @JavascriptInterface
+        fun verVideo(id: String) = runOnUiThread {
+            val arquivo = acesso.videos.arquivo(id)
+            if (arquivo == null) aviso("Este vídeo já foi enviado e saiu do celular.")
+            else try {
+                startActivity(Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(FileProvider.getUriForFile(this@MainActivity, "$packageName.arquivos", arquivo), "video/mp4")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (e: Exception) { aviso("Não achei um aplicativo para abrir o vídeo.") }
+        }
+
+        /** Chamado logo antes de salvar o PDF: [{id, nome, secao, pergunta}]. */
+        @JavascriptInterface
+        fun videosNoRelatorio(lista: String) { videosDoRelatorio = lista }
 
         /** Relatórios do técnico e a situação de cada um (lista JSON). */
         @JavascriptInterface

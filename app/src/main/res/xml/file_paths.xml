@@ -3,5 +3,6 @@
     <!-- fotos da câmera (antes de entregar ao checklist) e arquivos para compartilhar -->
     <cache-path name="fotos" path="fotos/" />
     <cache-path name="compartilhar" path="compartilhar/" />
+    <files-path name="videos" path="videos/" />
     <cache-path name="atualizacao" path="atualizacao/" />
 </paths>

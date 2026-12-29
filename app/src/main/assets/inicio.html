@@ -201,8 +201,10 @@
       const st = i.situacao === "fila"
         ? (i.erro ? "⏳ Na fila: " + i.erro : i.enviadas ? `⬆ Enviando ${i.enviadas} de ${i.partes}` : "⏳ Na fila, esperando o Wi-Fi")
         : (SITUACAO[i.situacao] || i.situacao) + (i.motivo || "");
+      const vd = i.videos ? `<div>🎥 ${i.videos_enviados >= i.videos ? (i.videos === 1 ? "Vídeo enviado ✔" : `${i.videos} vídeos enviados ✔`)
+        : `${i.videos_enviados} de ${i.videos} vídeo${i.videos === 1 ? "" : "s"} enviado${i.videos_enviados === 1 ? "" : "s"}. Os vídeos vão só no Wi-Fi.`}</div>` : "";
       const planoB = i.copia && i.situacao === "fila" ? `<button type="button" class="verificar" style="margin:0;padding:6px 0" data-copia="${n}">Enviar por outro aplicativo</button>` : "";
-      return `<div class="grupo"><b>${esc(i.nome)}</b><div>${esc(st)}</div><div class="data">${esc(dataBr(i.criado))}</div>${planoB}</div>`;
+      return `<div class="grupo"><b>${esc(i.nome)}</b><div>${esc(st)}</div>${vd}<div class="data">${esc(dataBr(i.criado))}</div>${planoB}</div>`;
     }).join("");
     document.querySelectorAll("[data-copia]").forEach(b => b.addEventListener("click", () => AndroidApp.compartilharCopia(lista[+b.dataset.copia].copia)));
   }

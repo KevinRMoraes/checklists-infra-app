@@ -54,5 +54,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("androidx.media3:media3-transformer:1.4.1")   // reduz os vídeos antes de enviar
+    implementation("androidx.media3:media3-effect:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
     implementation("androidx.work:work-runtime:2.9.1")      // fila de envio dos relatórios com o app fechado
 }

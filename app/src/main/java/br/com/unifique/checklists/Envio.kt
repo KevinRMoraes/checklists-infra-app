@@ -1,5 +1,6 @@
 package br.com.unifique.checklists
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -47,6 +48,15 @@ class Envio(private val pasta: File) {
         private const val DIAS_HISTORICO = 45L
         private val TRAVA = Any()                    // tela e segundo plano usam a mesma fila
         private val ENVIANDO = Any()
+
+        /** Tranca uma chave para só o PC do Kevin abrir (RSA-OAEP). */
+        fun trancarParaPc(chave: ByteArray, chavePublica: String): ByteArray {
+            val publica = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(chavePublica)))
+            return Cipher.getInstance("RSA/ECB/OAEPPadding").run {
+                init(Cipher.ENCRYPT_MODE, publica, OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT))
+                doFinal(chave)
+            }
+        }
     }
 
     private fun agora() = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))
@@ -59,17 +69,14 @@ class Envio(private val pasta: File) {
     }
 
     /** Põe o PDF na fila. O mesmo relatório gerado de novo antes de sair substitui o anterior. */
-    fun enfileirar(pdf: ByteArray, nome: String, copia: String, login: String, chavePublica: String): String = synchronized(TRAVA) {
+    fun enfileirar(pdf: ByteArray, nome: String, copia: String, login: String, chavePublica: String,
+                   videos: JSONArray = JSONArray()): String = synchronized(TRAVA) {
         val sorteio = SecureRandom()
         val id = ByteArray(8).also(sorteio::nextBytes).joinToString("") { "%02x".format(it) }
         val chave = ByteArray(32).also(sorteio::nextBytes)
         val iv = ByteArray(12).also(sorteio::nextBytes)
-        val publica = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(chavePublica)))
-        val trancada = Cipher.getInstance("RSA/ECB/OAEPPadding").run {
-            init(Cipher.ENCRYPT_MODE, publica, OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT))
-            doFinal(chave)
-        }
-        val meta = JSONObject().put("nome", nome).put("gerado_em", agora()).toString().toByteArray(Charsets.UTF_8)
+        val trancada = trancarParaPc(chave, chavePublica)
+        val meta = JSONObject().put("nome", nome).put("gerado_em", agora()).put("videos", videos).toString().toByteArray(Charsets.UTF_8)
         val cifra = Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(Cipher.ENCRYPT_MODE, SecretKeySpec(chave, "AES"), GCMParameterSpec(128, iv))
             updateAAD("checklists-infra|relatorio|$id|$login".toByteArray(Charsets.UTF_8))
@@ -88,7 +95,7 @@ class Envio(private val pasta: File) {
                 s.write(cifra.doFinal(pdf))
             }
             gravar(item, JSONObject().put("id", id).put("nome", nome).put("login", login).put("copia", copia)
-                .put("criado", agora()).put("situacao", "fila").put("enviadas", 0).put("partes", partes(item)).put("erro", ""))
+                .put("criado", agora()).put("situacao", "fila").put("enviadas", 0).put("partes", partes(item)).put("erro", "").put("videos", videos))
         } catch (e: Throwable) {
             item.deleteRecursively()
             throw e
