@@ -1,0 +1,60 @@
+package br.com.unifique.checklists
+
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Tranca e abre a chave de dados do técnico com uma senha: PBKDF2-SHA256 + AES-256-GCM.
+ * Só bibliotecas padrão do Java, sem nada do Android, para dar para testar fora do celular.
+ * O formato tem de bater com app_acessos.py do repositório gestao-infra.
+ */
+object Cofre {
+    const val ITERACOES = 600_000
+
+    /** Chave trancada. Os campos binários ficam em base64, como no acessos.json. */
+    data class Trancada(val iteracoes: Int, val sal: String, val iv: String, val chave: String)
+
+    fun contexto(tipo: String, login: String, emissao: String) = "checklists-infra|$tipo|$login|$emissao"
+
+    fun trancar(senha: String, chaveDados: ByteArray, contexto: String): Trancada {
+        val sorteio = SecureRandom()
+        val sal = ByteArray(16).also(sorteio::nextBytes)
+        val iv = ByteArray(12).also(sorteio::nextBytes)
+        val cifra = cifra(Cipher.ENCRYPT_MODE, senha, sal, ITERACOES, iv, contexto)
+        val b64 = Base64.getEncoder()
+        return Trancada(ITERACOES, b64.encodeToString(sal), b64.encodeToString(iv), b64.encodeToString(cifra.doFinal(chaveDados)))
+    }
+
+    /** Devolve a chave de dados, ou null se a senha estiver errada ou o registro estiver adulterado. */
+    fun abrir(senha: String, t: Trancada, contexto: String): ByteArray? {
+        if (senha.isEmpty()) return null
+        return try {
+            val b64 = Base64.getDecoder()
+            cifra(Cipher.DECRYPT_MODE, senha, b64.decode(t.sal), t.iteracoes, b64.decode(t.iv), contexto)
+                .doFinal(b64.decode(t.chave))
+        } catch (e: GeneralSecurityException) {
+            null
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun cifra(modo: Int, senha: String, sal: ByteArray, iteracoes: Int, iv: ByteArray, contexto: String): Cipher {
+        val spec = PBEKeySpec(senha.toCharArray(), sal, iteracoes, 256)
+        val derivada = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(modo, SecretKeySpec(derivada, "AES"), GCMParameterSpec(128, iv))
+            updateAAD(contexto.toByteArray(Charsets.UTF_8))
+        }
+    }
+}

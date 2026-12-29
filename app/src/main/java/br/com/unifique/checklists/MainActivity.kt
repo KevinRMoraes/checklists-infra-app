@@ -42,6 +42,7 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Checklists Unifique — fase 1 (28/12/2026).
@@ -75,6 +76,9 @@ class MainActivity : ComponentActivity() {
 
     private var atualizacao: Atualizacao? = null           // versão nova encontrada no GitHub (ou null)
     private var baixandoAtualizacao = false
+
+    private val acesso by lazy { Acesso(applicationContext) }      // login por técnico (fase 2)
+    private val conferindoSenha = AtomicBoolean(false)
 
     data class Atualizacao(val codigo: Long, val nome: String, val urlApk: String, val notas: String)
 
@@ -431,12 +435,39 @@ class MainActivity : ComponentActivity() {
 
     private fun aviso(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
 
+    /** Confere a senha em segundo plano (leva alguns segundos) e responde à tela por window.respostaLogin. */
+    private fun conferirSenha(tarefa: () -> JSONObject) {
+        if (!conferindoSenha.compareAndSet(false, true)) return       // toque duplo
+        Thread {
+            val resposta = try {
+                tarefa()
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("erro", "Erro no login (${e.javaClass.simpleName}). Avise o Kevin.")
+            }
+            conferindoSenha.set(false)
+            runOnUiThread { web.evaluateJavascript("window.respostaLogin && respostaLogin($resposta)", null) }
+        }.start()
+    }
+
     /** Objeto `AndroidApp` visto pelo JavaScript (inicio.html e ponte.js). Chamadas chegam fora da thread da tela. */
     inner class Ponte {
         @JavascriptInterface
         fun versao(): String = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
         } catch (e: Exception) { "?" }
+
+        // ---------- login por técnico ----------
+        @JavascriptInterface
+        fun sessao(): String = acesso.sessao().toString()
+
+        @JavascriptInterface
+        fun entrar(login: String, senha: String) = conferirSenha { acesso.entrar(login, senha) }
+
+        @JavascriptInterface
+        fun trocarSenha(nova: String, repetida: String) = conferirSenha { acesso.trocarSenha(nova, repetida) }
+
+        @JavascriptInterface
+        fun sair() = acesso.sair()
 
         @JavascriptInterface
         fun infoChecklist(): String {

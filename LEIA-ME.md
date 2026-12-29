@@ -46,7 +46,19 @@ App que roda os checklists do Gestão Infra no celular do técnico, com tudo o q
 | `app/src/main/java/.../MainActivity.kt` | navegador interno, câmera, seletor de arquivo, GPS, salvar e compartilhar, carregar o checklist |
 | `app/src/main/assets/inicio.html` | tela inicial do app |
 | `app/src/main/assets/ponte.js` | roda antes do checklist: rascunho persistente, download → Downloads, compartilhar → WhatsApp |
+| `app/src/main/java/.../Acesso.kt` | login por técnico: 1º uso, senha pessoal, sessão, limite de tentativas |
+| `app/src/main/java/.../Cofre.kt` | criptografia do login (mesmo formato do `app_acessos.py` do gestao-infra) |
+| `app/src/main/assets/acessos.json` | logins aceitos (hoje só o de teste); não contém senhas |
 | `.github/workflows/gerar-chave.yml` | gera a chave de assinatura (uma vez) |
 | `.github/workflows/gerar-apk.yml` | compila e assina o APK a cada alteração |
 
-**Fase 2 (próxima):** o checklist passa a ficar dentro do app, e o Gestão Infra manda só um arquivo de dados por técnico (`dados_<técnico>.json`).
+## Login por técnico (fase 2, item 1 — em teste)
+
+- O login ainda é **opcional**: "Continuar sem login" abre o app como antes. Vira obrigatório quando todos tiverem acesso.
+- **1º uso:** o técnico entra com a senha padrão e o app exige que ele crie a dele (6 caracteres ou mais). A senha pessoal nunca sai do celular.
+- **Depois:** o app fica logado até tocar em **Sair**. Funciona sem internet.
+- **5 senhas erradas** seguidas bloqueiam por 1 minuto.
+- **Reset:** gerar o acesso de novo com `app_acessos.py`. O app volta a pedir a senha padrão.
+- **Nunca** escreva senhas neste repositório: ele é público.
+
+**Próximos itens da fase 2:** o checklist passa a ficar dentro do app, e o Gestão Infra manda só um arquivo de dados por técnico (`dados_<técnico>.json`).
