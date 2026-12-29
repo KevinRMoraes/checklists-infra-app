@@ -58,7 +58,7 @@
   function atualizar(){
     let info = {};
     try { info = JSON.parse(AndroidApp.infoChecklist()); } catch (e) {}
-    try { document.getElementById("versao").textContent = "versão " + AndroidApp.versao(); } catch (e) {}
+    try { document.getElementById("versao").textContent = "versão " + AndroidApp.versao() + " · atualização automática ativa"; } catch (e) {}
     const el = document.getElementById("info");
     if (info.tem) {
       el.innerHTML = `<div class="nome">${esc(info.nome)}</div><div class="data">carregado em ${esc(info.importadoEm)}</div>`;
