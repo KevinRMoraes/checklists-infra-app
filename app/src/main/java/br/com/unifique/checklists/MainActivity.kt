@@ -429,7 +429,7 @@ class MainActivity : ComponentActivity() {
                 .setMessage("\"$nome\" está na fila e vai sozinho quando o celular estiver no Wi-Fi.\n\n" +
                     "Quer enviar agora, usando os dados móveis se precisar?\n\n" +
                     (if (nVideos > 0) "🎥 ${if (nVideos == 1) "O vídeo vai" else "Os $nVideos vídeos vão"} em seguida, só no Wi-Fi.\n\n" else "") +
-                    "Depois de enviado, o PDF e as fotos saem do celular sozinhos. Acompanhe em Conta › Enviados recentemente.")
+                    "O PDF sai do celular depois do envio, e as fotos depois da aprovação. Acompanhe em Conta › Enviados recentemente.")
                 .setPositiveButton("Enviar agora") { _, _ -> EnvioWorker.agendar(applicationContext, agora = true) }
                 .setNegativeButton("Esperar o Wi-Fi", null)
                 .show()

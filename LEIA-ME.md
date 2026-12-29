@@ -67,7 +67,7 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 
 ## Envio dos relatórios
 
-- **Nada fica no celular depois do envio:** o app apaga o PDF de Downloads, o rascunho com as fotos, as fotos originais da câmera e os vídeos (cada vídeo, quando o envio dele termina). Fica só a linha em Enviados recentemente.
+- **Nada fica no celular do técnico:** com o envio concluído saem o PDF de Downloads, as fotos originais da câmera e os vídeos. O rascunho com as fotos espera guardado dentro do app: aprovado, é apagado; recusado, volta para "em andamento" para corrigir (`menu.js`). Sem resposta em 45 dias, também é apagado.
 - Ao gerar o PDF, o app guarda uma cópia em Downloads e põe o relatório numa fila, criptografado de modo que só o Gestão Infra abre.
 - A fila sai sozinha no **Wi-Fi**, mesmo com o app fechado, ou na hora com **Enviar agora**. Se a conexão cair, continua de onde parou.
 - **Vídeos**: até 1 minuto cada e 5 por relatório, gravados pela câmera do celular (sem permissão extra). Saem depois do relatório, **só no Wi-Fi**; não entram no PDF.

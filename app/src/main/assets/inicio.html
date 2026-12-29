@@ -200,7 +200,8 @@
     $("relatorios").innerHTML = !lista.length ? '<div class="vazio">Nenhum relatório enviado ainda.</div>' : lista.slice(0, 10).map((i, n) => {
       const st = i.situacao === "fila"
         ? (i.erro ? "⏳ Na fila: " + i.erro : i.enviadas ? `⬆ Enviando ${i.enviadas} de ${i.partes}` : "⏳ Na fila, esperando o Wi-Fi")
-        : (SITUACAO[i.situacao] || i.situacao) + (i.motivo || "");
+        : (SITUACAO[i.situacao] || i.situacao) + (i.motivo || "") + (i.rascunho && (i.situacao === "recusado" || i.situacao === "corrompido")
+          ? " · O checklist volta com as fotos para você corrigir e gerar de novo. Se tiver outro do mesmo tipo em andamento, termine ele antes." : "");
       const vd = i.videos ? `<div>🎥 ${i.videos_enviados >= i.videos ? (i.videos === 1 ? "Vídeo enviado ✔" : `${i.videos} vídeos enviados ✔`)
         : `${i.videos_enviados} de ${i.videos} vídeo${i.videos === 1 ? "" : "s"} enviado${i.videos_enviados === 1 ? "" : "s"}. Os vídeos vão só no Wi-Fi.`}</div>` : "";
       const planoB = i.copia && i.situacao === "fila" ? `<button type="button" class="verificar" style="margin:0;padding:6px 0" data-copia="${n}">Enviar por outro aplicativo</button>` : "";
