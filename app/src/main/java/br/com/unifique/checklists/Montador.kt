@@ -39,13 +39,14 @@ object Montador {
             prontos.put(doc, pagina.replaceFirst("<head>", "<head>$PONTE"))
         }
         val b64 = Base64.getEncoder().encodeToString(prontos.toString().toByteArray(Charsets.UTF_8))
-        val casca = motor.getString("casca")
-        val fim = casca.lastIndexOf("</body>")
-        check(fim > 0) { "menu sem </body>" }
-        return (casca.substring(0, fim) + MENU + casca.substring(fim))
-            .replaceFirst("<head>", "<head>$PONTE")
-            .replace("@@APP_NOME@@", nome)
-            .replace("@@APP_SUBDOCS@@", b64)
+        return comMenu(motor.getString("casca")).replace("@@APP_NOME@@", nome).replace("@@APP_SUBDOCS@@", b64)
+    }
+
+    /** Página publicada pelo Gestão Infra (o menu do técnico ou a tela do gestor) com a ponte do app e o botão "Conta". */
+    fun comMenu(pagina: String): String {
+        val fim = pagina.lastIndexOf("</body>")
+        check(fim > 0) { "página sem </body>" }
+        return (pagina.substring(0, fim) + MENU + pagina.substring(fim)).replaceFirst("<head>", "<head>$PONTE")
     }
 
     private fun html(s: String) = s.replace("&", "&amp;").replace("<", "&lt;")

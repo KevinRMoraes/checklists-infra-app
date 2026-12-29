@@ -38,6 +38,7 @@
   .em-aberto .st{display:block;color:#A33A00;margin-top:2px;}
   .aviso-sync{font-size:13px;color:var(--suave);margin-top:4px;}
   .linha-tecnico{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+  .gestor .so-tecnico{display:none;}
   .linha-tecnico button{border:1.5px solid var(--roxo);background:#fff;color:var(--roxo);border-radius:10px;padding:10px 16px;font-size:14px;font-weight:700;}
 </style>
 </head>
@@ -74,15 +75,15 @@
 
   <div id="telaInicio" hidden>
   <div class="cartao linha-tecnico">
-    <div><div class="rotulo">Técnico</div><div class="nome" id="nomeTecnico"></div></div>
+    <div><div class="rotulo" id="rotuloNome">Técnico</div><div class="nome" id="nomeTecnico"></div></div>
     <button type="button" id="btSessao">Sair</button>
   </div>
   <button type="button" class="botao botao--abrir" id="btMeu" style="margin:0 0 14px" hidden>▶ Abrir meus checklists</button>
-  <div class="cartao">
+  <div class="cartao so-tecnico">
     <div class="rotulo">Em andamento</div>
     <div id="andamento"></div>
   </div>
-  <div class="cartao">
+  <div class="cartao so-tecnico">
     <div class="rotulo">Enviados recentemente</div>
     <div id="relatorios"></div>
     <button type="button" class="botao botao--abrir" id="btEnviar" hidden>Enviar agora</button>
@@ -148,11 +149,15 @@
   function mostrarDados(){
     let d = null;
     try { d = JSON.parse(AndroidApp.dadosTecnico() || "null"); } catch (e) {}
-    const pronto = !!(d && d.checklist);
+    const pronto = !!(d && d.checklist), gestor = !!(d && d.gestor);
+    document.body.classList.toggle("gestor", gestor);              // login do gestor: aprova relatórios, não preenche checklist
+    $("rotuloNome").textContent = gestor ? "Gestor" : "Técnico";
+    $("btMeu").textContent = gestor ? "▶ Abrir relatórios recebidos" : "▶ Abrir meus checklists";
     $("btMeu").hidden = !pronto;
     if (pronto && abrirDireto) { abrirDireto = false; AndroidApp.abrirMeuChecklist(); }
     if (!d) { $("dados").innerHTML = '<div class="data">Nenhum dado baixado ainda.</div>'; return; }
     if (d.nome) $("nomeTecnico").textContent = d.nome;
+    if (gestor) { $("dados").innerHTML = `<div class="data">Acesso para aprovar relatórios, publicado em ${esc(dataBr(d.publicado_em))}</div>`; return; }
     const total = Object.values(d.pops || {}).reduce((n, l) => n + l.length, 0);
     $("dados").innerHTML = `<div class="data">Seus dados: ${total} POP${total === 1 ? "" : "s"}, publicados em ${esc(dataBr(d.publicado_em))}</div>`;
   }

@@ -84,6 +84,8 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         paginaPronta = null
         val validos = novos.map { arquivoDados(it).name }
         ctx.filesDir.listFiles()?.filter { it.name.startsWith("dados_") && it.name !in validos }?.forEach { it.delete() }
+        val gestores = novos.map { "gestor_${it.emissao}" }          // acesso bloqueado no PC: a lista de relatórios sai do celular
+        ctx.filesDir.listFiles()?.filter { it.name.startsWith("gestor_") && it.name !in gestores }?.forEach { it.deleteRecursively() }
     }
 
     /** {situacao, mudou}: ok | sem_internet | sem_dados | erro_dados | sem_login. Chamar fora da thread da tela. */
@@ -147,6 +149,7 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
     fun meuChecklist(agora: LocalDateTime = LocalDateTime.now()): String {
         val dia = agora.toLocalDate().toString()
         val dados = JSONObject(dados() ?: throw IllegalStateException("sem dados"))
+        if (dados.has("pagina")) return Montador.comMenu(dados.getString("pagina"))          // tela do gestor
         paginaPronta?.let { (d, pagina) -> if (d == dia) return pagina }
         val id = idMotor(dados) ?: throw IllegalStateException("sem checklist publicado")
         val motor = abrirMotor(arquivoMotor(id).readText(), dados) ?: throw IllegalStateException("checklist ilegível")
@@ -195,6 +198,39 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         videos.enviarTudo(r.login, c.chavePublica, caixa(c), parar) { assinar(chave, it) }
     }
 
+    // ---------- gestor: aprovar pelo celular (Gestor.kt) ----------
+    /** null = este login não é o do gestor. */
+    private fun gestor(): Gestor? {
+        val (r, chave) = sessaoAberta() ?: return null
+        if (!JSONObject(dados() ?: return null).optBoolean("gestor")) return null
+        return Gestor(File(ctx.filesDir, "gestor_${r.emissao}"), r.login, r.emissao, chave)
+    }
+
+    fun painelDoGestor(): String = gestor()?.paraTela() ?: "{\"painel\":null,\"decisoes\":[]}"
+
+    /** ok | sem_internet | sem_envio (o PC ainda não publicou o endereço) | sem_painel | erro */
+    fun atualizarPainel(caixa: (Envio.Credencial) -> Envio.Caixa = { CaixaGitHub(it) }): String = try {
+        val g = gestor()
+        val c = credencial()
+        if (g == null || c == null) "sem_envio" else if (g.atualizar(caixa(c))) "ok" else "sem_painel"
+    } catch (e: IOException) { "sem_internet" } catch (e: Exception) { "erro" }
+
+    fun decidir(id: String, aprovar: Boolean, motivo: String, mesmo: Boolean) =
+        (gestor() ?: throw IllegalStateException("sem login de gestor")).decidir(id, aprovar, motivo, mesmo)
+
+    fun reenviarDecisao(id: String) { gestor()?.reenviar(id) }
+    fun temDecisaoNaFila(): Boolean = gestor()?.temNaFila() ?: false
+
+    fun enviarDecisoes(caixa: (Envio.Credencial) -> Envio.Caixa = { CaixaGitHub(it) }) {
+        val g = gestor() ?: return
+        if (g.temNaFila()) g.enviar(caixa(credencial() ?: return))
+    }
+
+    fun relatorioDoGestor(id: String, caixa: (Envio.Credencial) -> Envio.Caixa = { CaixaGitHub(it) }): ByteArray? {
+        val g = gestor() ?: throw IllegalStateException("sem login de gestor")
+        return g.relatorio(id, caixa(credencial() ?: throw IllegalStateException("sem endereço")))
+    }
+
     private fun assinar(chave: ByteArray, texto: String) =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(chave, "HmacSHA256")); doFinal(texto.toByteArray(Charsets.UTF_8)) }
             .joinToString("") { "%02x".format(it) }
@@ -233,7 +269,8 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
     fun resumo(): String? {
         val d = JSONObject(dados() ?: return null)
         val id = idMotor(d)
-        d.put("checklist", id != null && arquivoMotor(id).exists())
+        d.put("checklist", d.has("pagina") || id != null && arquivoMotor(id).exists())
+        d.remove("pagina")
         d.remove("motor")
         d.remove("trocas")
         d.remove("envio")

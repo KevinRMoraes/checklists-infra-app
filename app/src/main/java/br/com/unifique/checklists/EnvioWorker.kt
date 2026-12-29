@@ -12,11 +12,11 @@ import androidx.work.WorkerParameters
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Esvazia a fila de relatórios em segundo plano, mesmo com o app fechado. O Android liga quando a rede servir. */
+/** Esvazia a fila de relatórios (e as decisões do gestor) em segundo plano, mesmo com o app fechado. O Android liga quando a rede servir. */
 class EnvioWorker(ctx: Context, parametros: WorkerParameters) : Worker(ctx, parametros) {
 
     override fun doWork(): Result = try {
-        Acesso(applicationContext).enviarFila()
+        Acesso(applicationContext).run { enviarDecisoes(); enviarFila() }
         Limpeza.passagem(applicationContext)
         Result.success()
     } catch (e: IOException) {

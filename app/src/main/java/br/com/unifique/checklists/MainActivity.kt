@@ -38,9 +38,11 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Checklists Unifique.
@@ -51,7 +53,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * As páginas são servidas em https://appassets.androidplatform.net/: é um endereço https "de mentira", só dentro do
  * app, mas conta como contexto seguro — sem internet, sem servidor.
  *   /app/...                    -> arquivos do próprio app (inicio.html, ponte.js, menu.js)
- *   /dados/meu-checklist.html   -> checklists do técnico, montados na hora
+ *   /dados/meu-checklist.html   -> checklists do técnico, montados na hora (ou a tela do gestor)
+ *   /relatorio/<id>/<n>.jpg     -> página do PDF que o gestor está vendo (Paginas.kt)
  */
 class MainActivity : ComponentActivity() {
 
@@ -60,6 +63,7 @@ class MainActivity : ComponentActivity() {
         private const val URL_INICIO = "https://$HOST/app/inicio.html"
         private const val URL_CONTA = "$URL_INICIO?conta=1"        // tela inicial sem pular para o checklist
         private const val URL_MEU = "https://$HOST/dados/meu-checklist.html"   // montado na hora, nunca gravado aberto
+        private val PAGINA_DO_RELATORIO = Regex("/relatorio/([0-9a-f]{16})/(\\d{1,4})\\.jpg")
         private const val INTERVALO_SINCRONIA_MS = 10 * 60_000L
         private const val ESTADO_URI_FOTO = "uri_foto"
         private const val INTERVALO_VERSAO_MS = 10 * 60_000L
@@ -82,6 +86,8 @@ class MainActivity : ComponentActivity() {
     private val conferindoSenha = AtomicBoolean(false)
     private val sincronizando = AtomicBoolean(false)
     private var ultimaSincronia = 0L
+    private var relatorioAberto: Pair<String, Paginas>? = null       // só o gestor
+    private val pedidoDeRelatorio = AtomicInteger()        // fechou ou abriu outro enquanto baixava: o que chegar atrasado é descartado
     @Volatile private var rascunhoDoPdf = ""
     @Volatile private var videosDoRelatorio = "[]"         // vídeos do PDF que está para ser salvo
 
@@ -172,6 +178,8 @@ class MainActivity : ComponentActivity() {
                     } catch (e: Exception) { /* sem a cópia local: busca na internet como antes */ }
                 }
                 if (request.url.toString() == URL_MEU) return meuChecklist()
+                PAGINA_DO_RELATORIO.matchEntire(request.url.path ?: "")?.takeIf { request.url.host == HOST }
+                    ?.let { return paginaDoRelatorio(it.groupValues[1], it.groupValues[2].toInt()) }
                 return carregador.shouldInterceptRequest(request.url)
             }
 
@@ -250,6 +258,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Limpeza.passagem(applicationContext)
+    }
+
+    override fun onDestroy() {
+        fecharRelatorio()
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -381,6 +394,46 @@ class MainActivity : ComponentActivity() {
         }
         return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
             pagina.byteInputStream(Charsets.UTF_8))
+    }
+
+    // ---------- gestor: aprovar pelo celular (Gestor.kt; a página vem do Gestão Infra, app_gestor.html) ----------
+    /** Roda fora da thread da tela e responde à página por window.<funcao>. */
+    private fun responder(funcao: String, tarefa: () -> JSONObject) {
+        Thread {
+            val resposta = tarefa()
+            runOnUiThread { web.evaluateJavascript("window.$funcao && $funcao($resposta)", null) }
+        }.start()
+    }
+
+    private fun abrirRelatorio(id: String): JSONObject {
+        val pedido = fecharRelatorio()
+        val r = JSONObject().put("id", id)
+        return try {
+            val pdf = acesso.relatorioDoGestor(id) ?: return r.put("erro", "Este relatório não está mais esperando aprovação.")
+            val paginas = Paginas.abrir(applicationContext, pdf)
+            synchronized(pedidoDeRelatorio) {
+                if (pedidoDeRelatorio.get() == pedido) relatorioAberto = id to paginas else paginas.close()
+            }
+            r.put("paginas", paginas.total)
+        } catch (e: IOException) {
+            r.put("erro", "Não consegui baixar o relatório. Verifique a internet e tente de novo.")
+        } catch (e: Throwable) {                 // inclui falta de memória com PDF muito grande
+            r.put("erro", "Não consegui abrir o relatório neste celular (${e.javaClass.simpleName}). Veja no PC.")
+        }
+    }
+
+    private fun fecharRelatorio(): Int = synchronized(pedidoDeRelatorio) {
+        relatorioAberto?.second?.close()
+        relatorioAberto = null
+        pedidoDeRelatorio.incrementAndGet()
+    }
+
+    /** Chamado fora da thread da tela, pelo navegador interno. */
+    private fun paginaDoRelatorio(id: String, n: Int): WebResourceResponse {
+        val paginas = synchronized(pedidoDeRelatorio) { relatorioAberto?.takeIf { it.first == id }?.second }
+        val imagem = try { paginas?.imagem(n) } catch (e: Throwable) { null }
+            ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArray(0).inputStream())
+        return WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "no-store"), imagem.inputStream())
     }
 
     private fun sincronizar() {
@@ -632,6 +685,41 @@ class MainActivity : ComponentActivity() {
         /** Relatórios do técnico e a situação de cada um (lista JSON). */
         @JavascriptInterface
         fun relatorios(): String = try { acesso.relatorios() } catch (e: Exception) { "[]" }
+
+        // ---------- gestor ----------
+        /** {painel, decisoes}: a última lista baixada e o que foi decidido aqui e o PC ainda não aplicou. */
+        @JavascriptInterface
+        fun gestorPainel(): String = try { acesso.painelDoGestor() } catch (e: Exception) { "{\"painel\":null,\"decisoes\":[]}" }
+
+        /** Baixa a lista; responde por window.respostaPainel. Sem lista na caixa, confere se o acesso foi bloqueado no PC. */
+        @JavascriptInterface
+        fun gestorAtualizar() = responder("respostaPainel") {
+            val situacao = acesso.atualizarPainel()
+            if (situacao == "sem_painel") runOnUiThread { this@MainActivity.sincronizar() }
+            if (situacao == "ok" && acesso.temDecisaoNaFila()) EnvioWorker.agendar(applicationContext, agora = true)
+            JSONObject().put("situacao", if (situacao == "sem_painel") "ok" else situacao)
+        }
+
+        /** "" = guardada; sai do celular assim que houver internet. */
+        @JavascriptInterface
+        fun gestorDecidir(id: String, aprovar: Boolean, motivo: String, mesmo: Boolean): String = try {
+            acesso.decidir(id, aprovar, motivo, mesmo)
+            EnvioWorker.agendar(applicationContext, agora = true)
+            ""
+        } catch (e: Exception) { "Não consegui guardar a decisão: ${e.message}" }
+
+        @JavascriptInterface
+        fun gestorReenviar(id: String) {
+            acesso.reenviarDecisao(id)
+            EnvioWorker.agendar(applicationContext, agora = true)
+        }
+
+        /** Baixa o PDF; responde por window.respostaRelatorio({id, paginas} ou {id, erro}). As páginas saem de /relatorio/<id>/<n>.jpg. */
+        @JavascriptInterface
+        fun gestorAbrir(id: String) = responder("respostaRelatorio") { abrirRelatorio(id) }
+
+        @JavascriptInterface
+        fun gestorFechar() { fecharRelatorio() }
 
         @JavascriptInterface
         fun enviarRelatorios() {

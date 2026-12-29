@@ -64,6 +64,27 @@ object Cofre {
         null
     }
 
+    /** iv (12 bytes) + AES-256-GCM: o que passa entre o gestor e o PC (app_gestor.py). O contexto prende ao acesso e ao nome do anexo. */
+    fun lacrar(chave: ByteArray, puro: ByteArray, contexto: String): ByteArray {
+        val iv = ByteArray(12).also(SecureRandom()::nextBytes)
+        return iv + Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(chave, "AES"), GCMParameterSpec(128, iv))
+            updateAAD(contexto.toByteArray(Charsets.UTF_8))
+            doFinal(puro)
+        }
+    }
+
+    /** null = de outro acesso, de outro anexo ou adulterado. */
+    fun deslacrar(chave: ByteArray, lacrado: ByteArray, contexto: String): ByteArray? = try {
+        if (lacrado.size < 28) null else Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(chave, "AES"), GCMParameterSpec(128, lacrado, 0, 12))
+            updateAAD(contexto.toByteArray(Charsets.UTF_8))
+            doFinal(lacrado, 12, lacrado.size - 12)
+        }
+    } catch (e: GeneralSecurityException) {
+        null
+    }
+
     private fun cifra(modo: Int, senha: String, sal: ByteArray, iteracoes: Int, iv: ByteArray, contexto: String): Cipher {
         val spec = PBEKeySpec(senha.toCharArray(), sal, iteracoes, 256)
         val derivada = try {

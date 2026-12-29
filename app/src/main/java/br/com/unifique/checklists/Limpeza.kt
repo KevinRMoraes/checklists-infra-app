@@ -18,6 +18,7 @@ object Limpeza {
     fun passagem(ctx: Context) {
         velhos(File(ctx.cacheDir, "fotos"), 3)
         velhos(File(ctx.cacheDir, "compartilhar"), 60)
+        velhos(File(ctx.cacheDir, "gestor"), 1)              // já é apagado ao abrir; isto cobre o app morto bem no meio
         velhos(File(ctx.cacheDir, "atualizacao"), 24 * 60)
     }
 

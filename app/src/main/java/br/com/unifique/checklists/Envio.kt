@@ -40,6 +40,8 @@ class Envio(private val pasta: File, private val apagarCopia: (String) -> Boolea
         /** Nome -> tamanho do que já chegou inteiro. */
         fun listar(): Map<String, Long>
         fun subir(nome: String, dados: ByteArray)
+        /** Conteúdo de um anexo já listado, ou null se ele saiu de lá. */
+        fun baixar(nome: String): ByteArray?
     }
 
     companion object {
@@ -252,6 +254,35 @@ class CaixaGitHub(
             if (lista.length() < 100) return tamanhos
             pagina++
         }
+    }
+
+    override fun baixar(nome: String): ByteArray? {
+        var endereco = "$api/repos/${c.repositorio}/releases/assets/${ids[nome] ?: return null}"
+        var comToken = true
+        repeat(4) {
+            val con = (URL(endereco).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000; readTimeout = 120_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/octet-stream")
+                if (comToken) setRequestProperty("Authorization", "Bearer ${c.token}")
+            }
+            try {
+                when (val codigo = con.responseCode) {
+                    200 -> return con.inputStream.use { it.readBytes() }
+                    301, 302, 303, 307, 308 -> {     // o arquivo fica em outro servidor: o token não vai junto
+                        endereco = con.getHeaderField("Location") ?: throw IOException("sem endereço")
+                        if (api.startsWith("https:") && !endereco.startsWith("https:")) throw IOException("endereço sem segurança")
+                        comToken = false
+                    }
+                    404 -> return null
+                    401, 403 -> throw Envio.ErroCredencial("o GitHub recusou o acesso ($codigo)")
+                    else -> throw IOException("HTTP $codigo")
+                }
+            } finally {
+                con.disconnect()
+            }
+        }
+        throw IOException("endereços demais")
     }
 
     override fun subir(nome: String, dados: ByteArray) {

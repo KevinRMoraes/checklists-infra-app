@@ -50,6 +50,7 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 | `app/src/main/java/.../Nuvem.kt` | baixa os arquivos do repositório de dados |
 | `app/src/main/java/.../Envio.kt` e `EnvioWorker.kt` | fila de relatórios e envio em segundo plano (mesmo formato do `app_entrada.py`) |
 | `app/src/main/java/.../Videos.kt` e `Preparador.kt` | vídeos dos checklists: guarda, redução para 720p e envio em partes (mesmo formato do `app_videos.py`) |
+| `app/src/main/java/.../Gestor.kt` e `Paginas.kt` | tela do gestor: lista de relatórios, PDF em imagens e decisões (mesmo formato do `app_gestor.py`) |
 | `app/src/main/assets/acessos.json` | lista inicial de logins (só o de teste); depois vale a baixada. Não contém senhas |
 | `.github/workflows/gerar-chave.yml` | gera a chave de assinatura (uma vez) |
 | `.github/workflows/gerar-apk.yml` | compila e assina o APK a cada alteração |
@@ -64,6 +65,14 @@ O técnico entra com o login dele e o app abre direto nos checklists, com os POP
 - **Dados do técnico:** ao abrir, o app baixa os dados do repositório público `checklists-infra-dados`, sempre criptografados, e guarda para usar sem sinal. Quem publica é o Gestão Infra (`app_publicacao.py`).
 - **Checklist na abertura:** com o técnico logado, o app abre direto nos checklists dele. As perguntas também vêm criptografadas do repositório de dados: mudança em pergunta chega sem versão nova do app. O .html pelo WhatsApp deixou de ser aceito na 1.0.10.
 - **Nunca** escreva senhas neste repositório: ele é público.
+
+## Aprovar pelo celular (gestor)
+
+- O login **gestor** é criado no Gestão Infra, em **Técnicos e app › Aprovar pelo celular**. Com ele o app não mostra checklists: mostra os relatórios que esperam aprovação, abre o PDF e manda **Aprovar** ou **Recusar**.
+- Quem importa é o Gestão Infra, no PC, em até 5 minutos e quando ele estiver ligado. A decisão tomada sem internet sai sozinha depois.
+- A lista, os PDFs e as decisões passam pelo repositório privado `checklists-infra-entrada`, cifrados com a chave desse login. O PDF não fica gravado no celular: some ao fechar.
+- **Bloquear acesso**, na mesma tela do PC, tira o login do ar e apaga o que estava no caminho. O app sai sozinho na próxima vez que tiver internet.
+- A página vem do Gestão Infra (`app_gestor.html`): mudar a tela não pede versão nova do app.
 
 ## Envio dos relatórios
 
