@@ -23,7 +23,7 @@ class Gestor(private val pasta: File, private val login: String, private val emi
     companion object {
         private val ID = Regex("[0-9a-f]{16}")
         private val PAINEL = Regex("gestor-(\\d{14,16})\\.painel")
-        private val TIPOS = setOf("agendar", "criar", "plantao")
+        private val TIPO = Regex("[a-z_]{3,20}")                 // o PC confere o tipo: pedido novo não precisa de app novo
         private val TRAVA = Any()                    // tela e segundo plano usam os mesmos arquivos
         private val ENVIANDO = Any()
     }
@@ -98,7 +98,7 @@ class Gestor(private val pasta: File, private val login: String, private val emi
 
     /** Guarda o pedido; sai assim que houver internet. Devolve o número dele. */
     fun comandar(tipo: String, dados: String): String = synchronized(TRAVA) {
-        require(tipo in TIPOS) { "pedido desconhecido" }
+        require(tipo.matches(TIPO)) { "pedido desconhecido" }
         require(dados.length <= 8000) { "pedido grande demais" }
         val conteudo = JSONObject(dados)
         val n = ByteArray(8).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }

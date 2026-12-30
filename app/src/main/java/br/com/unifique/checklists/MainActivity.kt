@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
         val texto = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
         web.evaluateJavascript("window.respostaVoz && respostaVoz(${JSONObject().put("texto", texto)})", null)
     }
+    private val pedirAvisos = registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* sem resposta: só não avisa */ }
     private val pedirGps = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val ok = r.values.any { it }
         geoPendente?.let { (origem, cb) -> cb.invoke(origem, ok, false) }
@@ -134,6 +135,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         uriFoto = savedInstanceState?.getString(ESTADO_URI_FOTO)?.let(Uri::parse)
+        // Aviso de atividade nova (30/12/2026): confere a agenda a cada 15 min com o app fechado; no Android 13+ pede a permissão uma vez.
+        Avisos.agendar(applicationContext)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && savedInstanceState == null &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            pedirAvisos.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         web = WebView(this)
         // Android 15+ desenha o app por baixo da barra de status e da barra de navegação (gestos/botões): o botão
@@ -453,6 +459,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun aoSincronizar(r: JSONObject) {
+        if (r.optString("situacao") == "ok") Thread { try { Avisos.conferir(applicationContext) } catch (e: Exception) { } }.start()
         if (r.optString("situacao") == "ok" && acesso.temNaFila()) EnvioWorker.agendar(applicationContext, agora = false)
         if (r.optString("situacao") == "ok" && acesso.temVideoNaFila()) VideoWorker.agendar(applicationContext)
         if (web.url != URL_MEU) {
@@ -732,6 +739,14 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun gestorDesistir(n: String) { acesso.desistirComando(n) }
+
+        /** Copia para a área de transferência (para colar no WhatsApp). */
+        @JavascriptInterface
+        fun copiar(texto: String) = runOnUiThread {
+            val area = getSystemService(android.content.ClipboardManager::class.java)
+            area.setPrimaryClip(android.content.ClipData.newPlainText("Gestão Infra", texto))
+            aviso("Copiado.")
+        }
 
         /** Abre o ditado do Android; o texto volta por window.respostaVoz({texto}). */
         @JavascriptInterface
