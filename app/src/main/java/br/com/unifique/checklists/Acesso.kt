@@ -219,6 +219,8 @@ class Acesso(private val ctx: Context, private val baixar: (String) -> String? =
         (gestor() ?: throw IllegalStateException("sem login de gestor")).decidir(id, aprovar, motivo, mesmo, descartar)
 
     fun reenviarDecisao(id: String) { gestor()?.reenviar(id) }
+    fun comandar(tipo: String, dados: String): String = (gestor() ?: throw IllegalStateException("sem login de gestor")).comandar(tipo, dados)
+    fun desistirComando(n: String) { gestor()?.desistir(n) }
     fun temDecisaoNaFila(): Boolean = gestor()?.temNaFila() ?: false
 
     fun enviarDecisoes(caixa: (Envio.Credencial) -> Envio.Caixa = { CaixaGitHub(it) }) {

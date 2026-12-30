@@ -14,6 +14,7 @@ import java.util.Base64
  *   gestor-<número>.painel   o que espera aprovação (vale o de maior número)
  *   <id>.gestor              PDF do relatório
  *   <id>.decisao             o que foi decidido aqui
+ *   <n>.comando              agendar, criar atividade ou editar o plantão no Integra (30/12/2026); o PC faz e responde no painel
  *
  * No celular ficam a última lista, ainda lacrada, e as decisões que o PC não aplicou. O PDF nunca é guardado.
  */
@@ -22,12 +23,14 @@ class Gestor(private val pasta: File, private val login: String, private val emi
     companion object {
         private val ID = Regex("[0-9a-f]{16}")
         private val PAINEL = Regex("gestor-(\\d{14,16})\\.painel")
+        private val TIPOS = setOf("agendar", "criar", "plantao")
         private val TRAVA = Any()                    // tela e segundo plano usam os mesmos arquivos
         private val ENVIANDO = Any()
     }
 
     private val arquivoPainel = File(pasta, "painel.json")          // {nome, dados}
     private val arquivoDecisoes = File(pasta, "decisoes.json")      // {id: {id, aprovar, motivo, mesmo, n, estado, erro, enviado_em}}
+    private val arquivoComandos = File(pasta, "comandos.json")      // {n: {n, tipo, dados, estado, erro, criado_em}}
 
     private fun contexto(anexo: String) = Cofre.contexto("gestor", login, emissao) + "|$anexo"
 
@@ -48,7 +51,7 @@ class Gestor(private val pasta: File, private val login: String, private val emi
 
     /** {painel, decisoes} para a página. */
     fun paraTela(): String = synchronized(TRAVA) {
-        JSONObject().put("painel", painel() ?: JSONObject.NULL).put("decisoes", JSONArray(decisoes())).toString()
+        JSONObject().put("painel", painel() ?: JSONObject.NULL).put("decisoes", JSONArray(decisoes())).put("comandos", JSONArray(comandos())).toString()
     }
 
     /** Baixa a lista mais nova. false = não há nenhuma deste acesso na caixa. */
@@ -79,7 +82,33 @@ class Gestor(private val pasta: File, private val login: String, private val emi
             r.optJSONObject("volta")?.optString("n") != d.getString("n")
         }
         gravarDecisoes(ficam)
+        // Comando que o PC já recebeu (aparece na lista dele, com a situação): sai daqui, a tela mostra a do PC.
+        val recebidos = novo.optJSONArray("comandos")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("n") }.toSet() } ?: emptySet()
+        gravarComandos(comandos().filter { it.getString("n") !in recebidos })
     }
+
+    // ---------- comandos para o Integra (30/12/2026) ----------
+    private fun comandos(): List<JSONObject> = try {
+        val j = JSONObject(arquivoComandos.readText())
+        j.keys().asSequence().map { j.getJSONObject(it) }.toList()
+    } catch (e: Exception) { emptyList() }
+
+    private fun gravarComandos(lista: List<JSONObject>) =
+        gravar(arquivoComandos, JSONObject().also { j -> lista.forEach { j.put(it.getString("n"), it) } }.toString())
+
+    /** Guarda o pedido; sai assim que houver internet. Devolve o número dele. */
+    fun comandar(tipo: String, dados: String): String = synchronized(TRAVA) {
+        require(tipo in TIPOS) { "pedido desconhecido" }
+        require(dados.length <= 8000) { "pedido grande demais" }
+        val conteudo = JSONObject(dados)
+        val n = ByteArray(8).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+        val novo = JSONObject().put("n", n).put("tipo", tipo).put("dados", conteudo).put("estado", "fila").put("erro", "").put("criado_em", System.currentTimeMillis())
+        gravarComandos(comandos() + novo)
+        n
+    }
+
+    /** O pedido não saiu e ainda não foi enviado: pode ser desistido aqui. */
+    fun desistir(n: String) = synchronized(TRAVA) { gravarComandos(comandos().filter { !(it.getString("n") == n && it.getString("estado") == "fila") }) }
 
     /** O PDF, ou null se o relatório não espera mais aprovação. */
     fun relatorio(id: String, caixa: Envio.Caixa): ByteArray? {
@@ -113,12 +142,13 @@ class Gestor(private val pasta: File, private val login: String, private val emi
         gravarDecisoes(decisoes().onEach { if (it.getString("id") == id) it.put("estado", "fila").put("erro", "") })
     }
 
-    fun temNaFila() = synchronized(TRAVA) { decisoes().any { it.getString("estado") == "fila" } }
+    fun temNaFila() = synchronized(TRAVA) { decisoes().any { it.getString("estado") == "fila" } || comandos().any { it.getString("estado") == "fila" } }
 
     /** Sem conexão: IOException (tentar depois). Token recusado: ErroCredencial. */
     fun enviar(caixa: Envio.Caixa): Unit = synchronized(ENVIANDO) {
         val fila = synchronized(TRAVA) { decisoes().filter { it.getString("estado") == "fila" } }
-        if (fila.isEmpty()) return
+        val pedidos = synchronized(TRAVA) { comandos().filter { it.getString("estado") == "fila" } }
+        if (fila.isEmpty() && pedidos.isEmpty()) return
         try {
             caixa.listar()                           // a mesma decisão pode já estar lá: subir() troca
             for (d in fila) {
@@ -128,9 +158,16 @@ class Gestor(private val pasta: File, private val login: String, private val emi
                 caixa.subir(nome, Cofre.lacrar(chave, corpo.toString().toByteArray(Charsets.UTF_8), contexto(nome)))
                 anotar(d) { it.put("estado", "enviado").put("erro", "").put("enviado_em", System.currentTimeMillis()) }
             }
+            for (c in pedidos) {
+                val nome = "${c.getString("n")}.comando"
+                val corpo = JSONObject().put("tipo", c.getString("tipo")).put("dados", c.getJSONObject("dados")).put("n", c.getString("n"))
+                caixa.subir(nome, Cofre.lacrar(chave, corpo.toString().toByteArray(Charsets.UTF_8), contexto(nome)))
+                synchronized(TRAVA) { gravarComandos(comandos().onEach { if (it.getString("n") == c.getString("n")) it.put("estado", "enviado").put("erro", "") }) }
+            }
         } catch (e: Exception) {
             val msg = if (e is IOException) "Sem internet: sai sozinha quando voltar." else e.message ?: "O envio foi recusado."
             fila.forEach { d -> anotar(d) { if (it.getString("estado") == "fila") it.put("erro", msg) } }
+            synchronized(TRAVA) { gravarComandos(comandos().onEach { if (it.getString("estado") == "fila") it.put("erro", msg) }) }
             throw e
         }
     }

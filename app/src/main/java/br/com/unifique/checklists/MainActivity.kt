@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.util.Base64
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -113,6 +114,11 @@ class MainActivity : ComponentActivity() {
             .putExtra(MediaStore.EXTRA_DURATION_LIMIT, Videos.MAXIMO_SEGUNDOS)
             .putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1)
     }) { ok -> videoGravado(ok) }
+    /** Ditado (30/12/2026): o reconhecimento de voz do Android escreve a descrição da atividade. Responde por window.respostaVoz. */
+    private val ouvirVoz = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val texto = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+        web.evaluateJavascript("window.respostaVoz && respostaVoz(${JSONObject().put("texto", texto)})", null)
+    }
     private val pedirGps = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val ok = r.values.any { it }
         geoPendente?.let { (origem, cb) -> cb.invoke(origem, ok, false) }
@@ -715,6 +721,28 @@ class MainActivity : ComponentActivity() {
             EnvioWorker.agendar(applicationContext, agora = true)
             ""
         } catch (e: Exception) { "Não consegui guardar a decisão: ${e.message}" }
+
+        /** Agendar, criar atividade ou editar o plantão no Integra: o PC faz. Devolve {n} ou {erro}. */
+        @JavascriptInterface
+        fun gestorComando(tipo: String, dados: String): String = try {
+            val n = acesso.comandar(tipo, dados)
+            EnvioWorker.agendar(applicationContext, agora = true)
+            JSONObject().put("n", n).toString()
+        } catch (e: Exception) { JSONObject().put("erro", "Não consegui guardar o pedido: ${e.message}").toString() }
+
+        @JavascriptInterface
+        fun gestorDesistir(n: String) { acesso.desistirComando(n) }
+
+        /** Abre o ditado do Android; o texto volta por window.respostaVoz({texto}). */
+        @JavascriptInterface
+        fun ouvir() = runOnUiThread {
+            val pedido = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale a descrição da atividade")
+            try { ouvirVoz.launch(pedido) }
+            catch (e: Exception) { web.evaluateJavascript("window.respostaVoz && respostaVoz(${JSONObject().put("erro", "Este celular não tem o ditado do Google.")})", null) }
+        }
 
         @JavascriptInterface
         fun gestorReenviar(id: String) {
